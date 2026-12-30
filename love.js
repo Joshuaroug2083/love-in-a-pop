@@ -1,6 +1,7 @@
 "use strict";
 
-const button = document.querySelector(".valentine");
+const card = document.querySelector(".surprise");
+const button = document.querySelector(".unseal");
 const letter = document.querySelector(".letter");
 const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 const canvas = document.querySelector("#confetti");
@@ -101,7 +102,10 @@ function draw(now) {
   const dt = Math.min((now - previous) / 1000, 0.05);
   previous = now;
   ctx.clearRect(0, 0, width, height);
-  const messageRadius = button.offsetWidth * 0.41;
+  const message = document.querySelector(".greeting").getBoundingClientRect();
+  const cardWidth = card.offsetWidth;
+  const messageRadius = cardWidth * 0.42;
+  const messageTop = message.top - cardWidth * 0.24;
   for (const p of pieces) {
     p.age += dt;
     const drag = Math.exp(-p.drag * dt);
@@ -115,7 +119,7 @@ function draw(now) {
     ctx.rotate(p.kind < 3 ? Math.sin(turn) * 0.85 : turn);
     ctx.scale(p.radius, p.radius);
     const overMessage = Math.abs(width / 2 - p.x) < messageRadius
-      && p.y > height * 0.46 && p.y < height * 0.78;
+      && p.y > messageTop && p.y < message.bottom + 12;
     ctx.globalAlpha = Math.max(0, Math.min(1, (p.life - p.age) * 2.5)) * (overMessage ? 0.19 : 1);
     ctx.fillStyle = p.color;
     if (p.kind < 3) {
@@ -136,7 +140,7 @@ function draw(now) {
   frame = pieces.length ? requestAnimationFrame(draw) : 0;
 }
 
-function stop() {
+function stopConfetti() {
   timers.forEach(clearTimeout);
   timers = [];
   pieces = [];
@@ -147,13 +151,14 @@ function stop() {
 }
 
 function celebrate() {
-  const first = !button.classList.contains("open");
+  const first = !card.classList.contains("open");
   if (first) {
-    button.classList.add("open");
+    card.classList.add("open");
+    if (card.getBoundingClientRect().top < 0) card.scrollIntoView({block: "start"});
     button.querySelector(".label").textContent = "Again!";
     button.setAttribute("aria-label", "Again! Replay the celebration");
     document.querySelector("#title").textContent = "I love you!";
-    document.querySelector("#announcement").textContent = "I love you! Happy Valentine’s Day!";
+    document.querySelector("#announcement").textContent = "I love you! " + letter.querySelector(".greeting").textContent;
   }
   if (reduceMotion.matches) return;
 
@@ -166,7 +171,7 @@ function celebrate() {
 
   timers.forEach(clearTimeout);
   const seal = document.querySelector(".scene").getBoundingClientRect();
-  burst(0.5, (seal.top + seal.height * (first ? 0.73 : 0.4)) / height, 68);
+  burst(0.5, Math.min(0.85, (seal.top + seal.height * (first ? 0.73 : 0.4)) / height), 68);
   const delay = first ? 500 : 120;
   const cannons = () => {
     burst(0, 0.86, 78, 1);
@@ -184,6 +189,6 @@ function celebrate() {
 
 resize();
 window.addEventListener("resize", resize);
-window.addEventListener("pagehide", stop);
-reduceMotion.addEventListener("change", stop);
+window.addEventListener("pagehide", stopConfetti);
+reduceMotion.addEventListener("change", stopConfetti);
 button.addEventListener("click", celebrate);
