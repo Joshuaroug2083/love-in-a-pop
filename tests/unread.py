@@ -75,9 +75,14 @@ with sync_playwright() as engine:
     send(earlier,"First message")
     send(earlier,"Second message")
     assert_rows(shelf,["Amara","Jamie"],[2,0])
+    shelf.click('[data-filter="unread"]')
+    expect(shelf.locator('#shelf .chat-row:visible strong')).to_have_text(['Amara'])
     expect(earlier.locator(".receipt").last).to_have_attribute("aria-label","Sent")
     send(later,"Latest message")
     assert_rows(shelf,["Jamie","Amara"],[1,2])
+    expect(shelf.locator('#shelf .chat-row:visible strong')).to_have_text(['Jamie','Amara'])
+    shelf.click('[data-filter="all"]')
+    expect(shelf.locator('#shelf')).not_to_contain_text('Latest message')
     assert events and set(events)=={"refresh"}
     print("Live arrival, position and counts passed without marking the list read")
     for width,height in [(320,600),(390,844),(768,1024),(1280,800)]:

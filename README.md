@@ -40,7 +40,7 @@ Starting with version 1.2, the Android app checks for a newer signed release whe
 
 Builds through 1.2.0 share the same unversioned Android bridge. The hosted app offers **Update now** on launch and remembers a dismissal for 24 hours. The link opens the official download page on 1.0 and 1.1 and the native check on 1.2.0. Starting in 1.2.1 the bridge reports the build number. From 1.2.2 the WebView also identifies the build in the user agent, so a delayed account reply can’t trigger the older reminder. Only the built-in updater prompts on these builds. Ordinary web visitors do not see the Android reminder.
 
-The code screen opens the chat selected by a notification or the account’s only chat. When you have several chats, choose a name in **My chats**. Only the selected conversation checks the shared code.
+When a remembered account has several chats, the app opens **My chats** on a fresh launch. Search names, filter by **Unread** or **Waiting**, or choose **Join with a link**. The back arrow returns to the inbox. Message contents stay locked until you choose a person and enter that chat’s code. **Lock** opens the code screen. A notification or a single chat can take you directly to its code screen.
 
 Choose **＋ New chat** from the code screen, **My chats** or the three-dot menu to invite another person using the same account. Each invitation has its own link, code and separate message history. Use **Open my chat** immediately. **Waiting to join** means the second account has yet to unlock the invite. **Joined** confirms it has connected. If you open the link you sent, a matching bookmark takes you to your side. A browser tab restored after refresh can reopen only that chat until you sign in again.
 

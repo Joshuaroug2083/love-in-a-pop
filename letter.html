@@ -18,16 +18,16 @@
   <link rel="icon" href="heart.svg" type="image/svg+xml">
   <link rel="stylesheet" href="love.css?v=7">
   <script defer src="love.js?v=7"></script>
-  <link rel="stylesheet" href="thread.css?v=23">
+  <link rel="stylesheet" href="thread.css?v=24">
   <script defer src="voice.js?v=1"></script>
   <script defer src="expressions.js?v=2"></script>
   <script defer src="writing.js?v=2"></script>
-  <script defer src="guide.js?v=18"></script>
+  <script defer src="guide.js?v=19"></script>
   <script defer src="storage.js?v=11"></script>
   <script defer src="realtime.js?v=16"></script>
   <script defer src="replies.js?v=14"></script>
   <script defer src="receipts.js?v=12"></script>
-  <script defer src="private.js?v=23"></script>
+  <script defer src="private.js?v=24"></script>
   <script defer src="notes.js?v=13"></script>
 </head>
 <body>
@@ -374,19 +374,38 @@
 </dialog>
 <dialog id="library-dialog" aria-labelledby="library-title">
   <div class="sheet">
-    <button class="close" type="button" aria-label="Close">×</button>
-    <button type="button" data-guide="6" class="help corner">Help</button>
-    <h2 id="library-title">My chats</h2>
-    <p id="profile-name" class="intro"></p>
-    <button class="primary" type="button" id="new-chat">＋ New chat</button>
-    <div id="shelf"></div>
-    <p class="sr-only" role="status" id="unread-status"></p>
-    <div class="options">
-      <button id="logout" type="button">Sign out</button>
-      <button id="remove-profile" type="button" hidden>Delete account</button>
+    <div class="inbox-head">
+      <button class="close" type="button" aria-label="Back" title="Back">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg>
+      </button>
+      <h2 id="library-title">My chats</h2>
+      <button class="primary" type="button" id="new-chat">＋ New chat</button>
     </div>
-    <a class="app-updates" href="https://joshuaroug2083.github.io/love-in-a-pop/android/?from=app">App updates</a>
-    <a class="return-help" href="help/">How to get back to your chat</a>
+    <p id="profile-name" class="intro"></p>
+    <div id="chat-filters" hidden>
+      <div class="inbox-search">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 5 5"/></svg>
+        <input id="chat-search" type="search" placeholder="Search chats" aria-label="Search chats by name" autocomplete="off" spellcheck="false" maxlength="64">
+      </div>
+      <div id="chat-tabs" role="group" aria-label="Show chats">
+        <button type="button" aria-pressed="true" data-filter="all">All</button>
+        <button type="button" aria-pressed="false" data-filter="unread">Unread</button>
+        <button type="button" aria-pressed="false" data-filter="waiting">Waiting</button>
+      </div>
+    </div>
+    <div id="shelf"></div>
+    <p id="empty-search" class="intro" role="status" hidden></p>
+    <p class="sr-only" role="status" id="unread-status"></p>
+    <button id="join-existing" type="button">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 14 4-4m-6-1 3-3a5 5 0 1 1 7 7l-2 2M8 9l-2 2a5 5 0 1 0 7 7l3-3"/></svg>
+      Join with a link
+    </button>
+    <div class="options">
+      <button type="button" data-guide="6" class="help">Help</button>
+      <a class="app-updates" href="https://joshuaroug2083.github.io/love-in-a-pop/android/?from=app">App updates</a>
+      <button id="logout" type="button">Sign out</button>
+    </div>
+    <button id="remove-profile" type="button" hidden>Delete account</button>
     <p id="profile-error" role="status" class="tip"></p>
   </div>
 </dialog>

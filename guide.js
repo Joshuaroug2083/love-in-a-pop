@@ -37,7 +37,8 @@ const Guide = (() => {
     ]],
     ["Return or end", "Come back later", [
       "Tap Lock when you leave. To return, tap My chats, choose the right name, then enter the code you agreed on with that person.",
-      "Want to talk to someone else? Tap the back arrow, then New chat. Use the same account and send a fresh link. Share the new code separately.",
+      "Tap the back arrow to see all your chats. Search for a name, or tap Unread to see who sent you a message.",
+      "Want to talk to someone else? Tap New chat. Use the same account and send a fresh link. Share the new code separately. Got a link? Tap Join with a link and paste it.",
       "Waiting to join means they haven’t unlocked your invite yet. You can already send messages. Joined means they got in.",
       "Look for their name in My chats. If they left their name blank, choose Anonymous. Open an older Private invitation once to refresh its name.",
       "The chat with the newest message comes first. The pink number beside each name tells you how many messages you haven’t read.",

@@ -219,12 +219,12 @@ const Rooms = (() => {
     }
   }
 
-  function home() {
-    history.replaceState(null,"",location.pathname + "#app");
+  function home(locked = false) {
+    history.replaceState(locked ? {locked:true} : null,"",location.pathname + "#app");
     location.reload();
   }
 
-  function startApp() {
+  function startApp(findChats = true) {
     $("#gate-status").textContent = "";
     $("#gate-title").textContent = "Love in a Pop";
     $("#gate-account").textContent = account
@@ -239,10 +239,10 @@ const Rooms = (() => {
     if (restoreIssue) $("#gate-status").textContent = "Couldn’t load your saved sign-in. Reopen the app to retry or sign in from My chats.";
     if (desktop) $("#secret").focus();
     gate.oncancel = e => { if (!invite) e.preventDefault(); };
-    if (account) resumeLast();
+    if (account && findChats) resumeLast(false,!history.state?.locked);
   }
 
-  async function resumeLast(submitted = false) {
+  async function resumeLast(submitted = false,openInbox = false) {
     const attempt = ++lookup;
     const status = $("#gate-status");
     status.textContent = "Finding your chat…";
@@ -278,6 +278,7 @@ const Rooms = (() => {
       } else if (chats.length) {
         status.textContent = "Tap My chats to pick a name, or enter your code and choose the chat.";
         if (submitted) showLibrary(true,chats);
+        else if (openInbox && !$("#secret").value && !$("#app-options details").open) showLibrary(false,chats);
       } else {
         if (submitted) $("#secret").value = "";
         status.textContent = "No chats yet. Paste your invitation below or create an invite.";
@@ -296,6 +297,7 @@ const Rooms = (() => {
   function back() {
     if (upgrade.open) { $("#upgrade-later").click(); return true; }
     const dialog = Array.from(document.querySelectorAll("dialog[open]")).at(-1);
+    if (dialog === gate && library.open) { library.close(); return true; }
     if (dialog === gate && !invite) return false;
     if (dialog) {
       const cancel = dialog.querySelector(".close,#cancel-end,#dismiss");
@@ -303,6 +305,7 @@ const Rooms = (() => {
       else dialog.close();
       return true;
     }
+    if (active && !thread.hidden && account) { $("#back-chats").click(); return true; }
     if (active || invite || !startOnPhone) { home(); return true; }
     return false;
   }
@@ -491,24 +494,28 @@ const Rooms = (() => {
   library.addEventListener("close",() => {
     if (library.open) return;
     stopLibrary();
-    if (location.hash === "#app" && !invite && !gate.open && !$("#composer").open) startApp();
+    if (location.hash === "#app" && !invite && !gate.open && !$("#composer").open) startApp(false);
   });
 
   function chatRow(chat,item) {
     const row = document.createElement("div");
     row.className = "chat-row";
     const line = document.createElement("button");
-    const heading = document.createElement("span");
-    heading.className = "chat-heading";
+    const avatar = document.createElement("span");
+    avatar.className = "chat-avatar";
+    avatar.setAttribute("aria-hidden","true");
     const name = document.createElement("strong");
     name.dir = "auto";
     name.textContent = item.peer || item.title || "Private invitation";
+    const anonymous = !item.peer || item.peer === "Anonymous";
+    avatar.textContent = anonymous ? "♡" : Array.from(item.peer.trim())[0]?.toLocaleUpperCase() || "♡";
+    avatar.dataset.tint = parseInt(chat.room.slice(-2),16) % 5;
     const badge = document.createElement("span");
     badge.className = "unread-count";
     badge.setAttribute("role","img");
-    const date = document.createElement("small");
-    heading.append(name,badge);
-    line.append(heading,date);
+    const state = document.createElement("small");
+    const date = document.createElement("time");
+    line.append(avatar,name,date,state,badge);
     line.onclick = () => goToChat("#" + item.type + "=" + [chat.room,item.salt,item.secret].join("."),true,true,item.originalPeer,item.peer);
     row.append(line);
     let shareAgain;
@@ -547,13 +554,24 @@ const Rooms = (() => {
         badge.textContent = "";
         badge.removeAttribute("aria-label");
       }
+      const waiting = !!item.invitation && joined === false;
+      row.classList.toggle("waiting",waiting);
+      row.classList.toggle("unread",!!unread);
+      const joinedLabel = joined && item.invitation ? "Joined" : "";
+      const activity = unread ? (unread === 1 ? "New message" : "New messages") :
+        lastAt ? "Private chat" : "Start chatting";
+      state.textContent = waiting ? "Waiting to join" : [joinedLabel,activity].filter(Boolean).join(" · ");
       const time = new Date(lastAt || added);
-      const state = item.invitation && typeof joined === "boolean" ? (joined ? "Joined" : "Waiting to join") : "";
-      date.textContent = (state ? state + " · " : "") +
-        time.toLocaleString([], {month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}).replace(/ (AM|PM)$/i,"\u00a0$1");
+      const today = new Date(), yesterday = new Date();
+      yesterday.setDate(today.getDate()-1);
+      date.dateTime = time.toISOString();
+      date.textContent = time.toDateString() === today.toDateString()
+        ? time.toLocaleTimeString([],{hour:"numeric",minute:"2-digit"})
+        : time.toDateString() === yesterday.toDateString() ? "Yesterday"
+        : time.toLocaleDateString([],{month:"short",day:"numeric"});
       date.title = (lastAt ? "Last message · " : "Invitation · ") + time.toLocaleString();
     }
-    return {row,update,entry:chat.entry,nameBox:chat.nameBox,labels:chat.labels};
+    return {row,update,search:name.textContent.toLocaleLowerCase(),entry:chat.entry,nameBox:chat.nameBox,labels:chat.labels};
   }
 
   function showLibrary(choosing = false, available = null) {
@@ -566,6 +584,25 @@ const Rooms = (() => {
     const shelf = $("#shelf");
     const profile = account;
     let rows = new Map(), stopped = false, loaded = false;
+    const filters = $("#chat-filters"), search = $("#chat-search"), empty = $("#empty-search");
+    const tabs = $("#chat-tabs").querySelectorAll("button");
+    let filter = "all";
+    search.value = "";
+    filters.hidden = empty.hidden = true;
+    function filterChats() {
+      const query = search.value.trim().toLocaleLowerCase();
+      let matches = 0;
+      for (const {row,search:name} of rows.values()) {
+        row.hidden = !name.includes(query) || (filter !== "all" && !row.classList.contains(filter));
+        if (!row.hidden) matches++;
+      }
+      for (const tab of tabs) tab.setAttribute("aria-pressed",String(tab.dataset.filter === filter));
+      empty.hidden = matches > 0 || !rows.size;
+      empty.textContent = empty.hidden ? "" : query ? "No matching chats." :
+        filter === "unread" ? "You’re all caught up." : "No invitations waiting.";
+    }
+    for (const tab of tabs) tab.onclick = () => { filter = tab.dataset.filter; filterChats(); };
+    search.oninput = filterChats;
     const current = () => !stopped && library.open && account === profile;
     $("#remove-profile").hidden = true;
     $("#profile-error").textContent = "";
@@ -611,6 +648,8 @@ const Rooms = (() => {
       const message = total + (total === 1 ? " unread message" : " unread messages");
       if (message !== status.textContent) status.textContent = message;
       rows = next;
+      filters.hidden = rows.size < 2 && !search.value && filter === "all";
+      filterChats();
       loaded = true;
     }
 
@@ -628,6 +667,9 @@ const Rooms = (() => {
     stopLibrary = () => {
       stopped = true;
       stop();
+      search.oninput = null;
+      search.value = "";
+      for (const tab of tabs) tab.onclick = null;
       shelf.replaceChildren();
       $("#unread-status").textContent = "";
       stopLibrary = () => {};
@@ -652,6 +694,13 @@ const Rooms = (() => {
     if (!remembered || window.confirm("Sign out on this device? You’ll need your username and password next time.")) leaveAccount();
   };
   $("#library-dialog .close").onclick = () => library.close();
+  $("#join-existing").onclick = () => {
+    library.close();
+    if (!gate.open) startApp(false);
+    $("#secret").value = "";
+    $("#app-options details").open = true;
+    $("#paste-link").focus();
+  };
   $("#library").onclick = e => {
     if (!hosted) return;
     e.preventDefault();
@@ -2091,7 +2140,7 @@ const Rooms = (() => {
     location.reload();
   }
   $("#lock").onclick = () => {
-    if (phone || remembered) return home();
+    if (phone || remembered) return home(true);
     signOut();
   };
   window.addEventListener("pagehide",() => {
