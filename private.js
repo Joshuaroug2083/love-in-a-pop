@@ -246,6 +246,13 @@ const Rooms = (() => {
       throw Error("Couldn’t connect. Check your internet and try again.");
     }
     if (!response.ok) {
+      if (response.status === 507) {
+        const {mediaLeft} = await response.json().catch(() => ({}));
+        if (Number.isFinite(mediaLeft)) {
+          const message = "This file won’t fit. " + mediaSpace(mediaLeft) + " Discard it to keep texting.";
+          throw Object.assign(Error(message),{status:507});
+        }
+      }
       const errors = {
         401:"Check your username and password or create an account.",
         409:"That username is taken. Choose another or sign in.",
@@ -488,6 +495,12 @@ const Rooms = (() => {
     });
   }
 
+  function mediaSpace(bytes) {
+    if (bytes <= 0) return "Media storage is full.";
+    const amount = bytes < 1_000_000 ? "Less than 1" : "About " + Math.round(bytes / 1_000_000);
+    return amount + " MB left for media.";
+  }
+
   async function previewVideo(room,file) {
     if (file.size > maxVideo) throw Error("Videos can be up to 30 MB. Trim this one or choose a smaller video.");
     if (!file.size) throw Error("That video is empty. Choose another video.");
@@ -499,7 +512,13 @@ const Rooms = (() => {
     if (room !== active) return revoke(node);
     attachment = {kind:"video",blob};
     sample.replaceChildren(node);
-    status.textContent = "Video ready · " + videoSize(blob.size) + ". Tap the pink arrow to send.";
+    const size = videoSize(blob.size);
+    if (room.mediaLeft < blob.size) {
+      status.textContent = "This " + size + " video may not fit. " + mediaSpace(room.mediaLeft);
+    } else {
+      const tip = room.mediaLeft <= maxVideo ? mediaSpace(room.mediaLeft) : "Tap the pink arrow to send.";
+      status.textContent = "Video ready · " + size + ". " + tip;
+    }
   }
 
   // Bound concurrent requests on mobile. Keep the original order even when
@@ -711,10 +730,11 @@ const Rooms = (() => {
     room.busy = true;
     let delay = 4000;
     try {
-      const {posts,lastId,gone,revision} = await api("sync",{after:room.after,revision:room.revision},room);
+      const {posts,lastId,gone,revision,mediaLeft} = await api("sync",{after:room.after,revision:room.revision},room);
       if (room !== active) return;
       for (const id of gone) stream.querySelector('[data-post="' + id + '"]')?.remove();
       room.revision = revision;
+      room.mediaLeft = mediaLeft;
       if (room !== active) return;
       const stick = stream.scrollHeight - stream.scrollTop - stream.clientHeight < 80;
       for (const post of posts) {

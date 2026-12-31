@@ -1,6 +1,8 @@
 """Local Worker checks for the encrypted video transport. Run with Wrangler on port 8799."""
 from hashlib import sha256
 import json
+import sys
+from time import sleep
 from secrets import token_hex
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -12,7 +14,7 @@ profiles = {side: (token_hex(32), token_hex(32)) for side in (owner, guest)}
 bookmark = token_hex(32)
 
 
-def call(side, action, data, status=200, **headers):
+def call(side, action, data, status=200, retry=True, **headers):
     user, login = profiles[side]
     path = action
     if action not in ("register", "create", "remove-profile"):
@@ -29,6 +31,11 @@ def call(side, action, data, status=200, **headers):
     except HTTPError as error:
         response = error
     with response:
+        if retry and response.status == 429 and "--capacity" in sys.argv:
+            # The full-size local test can cross a minute's transfer allowance.
+            response.close()
+            sleep(61)
+            return call(side, action, data, status, retry=False, **headers)
         assert response.status == status, (action, response.status, status)
         if response.headers.get_content_type() == "application/octet-stream":
             return response.read()
@@ -37,6 +44,41 @@ def call(side, action, data, status=200, **headers):
 
 def put(side, uid, index, data, status=200):
     call(side, "video-put", data, status, **{"X-Video": uid, "X-Part": str(index)})
+
+
+def test_capacity():
+    # Exercise the real chunk and post paths with synthetic, correctly sized payloads.
+    size = 30_000_000
+    for i in range(17):
+        sender = guest if i % 2 else owner
+        upload = call(sender, "video-start", {"size": size})
+        step = upload["partSize"]
+        for index, offset in enumerate(range(0, size, step)):
+            put(sender, upload["uid"], index, bytes(min(step, size - offset) + 28))
+        ref = call(sender, "send", {
+            "uid": upload["uid"], "kind": "video", "box": token_hex(64),
+            "duration": 5 if i == 16 else 0,
+        })
+        if i in (3, 16):
+            print(f"Stored {i + 1} full-size videos", flush=True)
+    left = call(guest, "sync", {"after": 0})["mediaLeft"]
+    assert 10_000_000 < left < size
+    assert call(owner, "video-start", {"size": size}, 507)["mediaLeft"] == left
+    while left > 2048:
+        length = min(left - 2048, 1_700_000)
+        call(owner, "send", {"kind": "image", "duration": 0, "box": "a" * length})
+        left -= length
+    for kind in ("image", "voice"):
+        error = call(guest, "send", {"kind": kind, "duration": 0, "box": "a" * 4096}, 507)
+        assert error["mediaLeft"] == 2048
+    text = {"kind": "text", "duration": 0, "box": "b" * 4096}
+    call(owner, "send", text)
+    call(guest, "send", text)
+    assert call(guest, "sync", {"after": 0})["mediaLeft"] == 0
+    call(guest, "view", ref)
+    assert call(owner, "sync", {"after": 0})["mediaLeft"] > 29_000_000
+    call(guest, "video-start", {"size": 29_000_000})
+    print("18th full video blocked, text still works and timed viewing releases space")
 
 
 for client in profiles:
@@ -49,8 +91,11 @@ try:
     call(guest, "open", {"bookmark": bookmark})
     call(owner, "video-start", {"size": 30_000_001}, 413)
     call(owner, "video-start", {"size": 0}, 400)
+    capacity = 496 * 1024 * 1024
+    assert call(owner, "sync", {"after": 0})["mediaLeft"] == capacity
     first = call(owner, "video-start", {"size": 30_000_000})
     call(owner, "video-cancel", {"uid": first["uid"]})
+    assert call(guest, "sync", {"after": 0})["mediaLeft"] == capacity
     put(owner, first["uid"], 0, b"x", 404)
     length = first["partSize"]
     uid = call(owner, "video-start", {"size": length + 1})["uid"]
@@ -76,7 +121,10 @@ try:
     call(guest, "view", ref, 404)
     call(guest, "video-get", part, 404)
     call(guest, "media", ref, 404)
+    assert call(owner, "sync", {"after": 0})["mediaLeft"] == capacity
     print("Video limit, partial uploads, role checks and one-time removal passed")
+    if "--capacity" in sys.argv:
+        test_capacity()
 finally:
     if room:
         call(owner, "end", {})

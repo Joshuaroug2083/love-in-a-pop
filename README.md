@@ -18,7 +18,9 @@ Sign in through **My chats** to return. The person who created the thread can co
 
 Tap **Media** (the picture icon) for a photo or a video up to **30 MB** (30,000,000 bytes). Preview it, then tap the pink arrow to send or **Discard** to choose again. Videos keep their original size and sound. Tap **Play video** to download a clip. Playback depends on both browsers supporting the format. MP4 with H.264 is a good choice. The browser reduces photos to JPEG. You can also send text or record a voice note of up to 60 seconds.
 
-A room holds up to 1,500 posts and 96 MiB of encrypted message data, including pending video uploads. A thread expires after 30 days without a new message.
+Both participants share **512 MiB per chat**. New attachments can use the first 496 MiB, leaving 16 MiB for text. An empty chat fits 17 videos of 30 MB each. Other messages and unfinished uploads take up space too. Opening a view-once attachment frees its space. A chat has a separate limit of 1,500 posts and expires after 30 days without a new message.
+
+The limit applies to each chat. It does not set aside storage in advance. [Cloudflare’s free Durable Objects allowance](https://developers.cloudflare.com/durable-objects/platform/pricing/) includes 5 GB of storage across the whole account. If the account reaches a shared limit, requests can fail even when the chat has room.
 
 Choose **View once** before sending to hide the sender label and start a 5, 10, 30 or 60 second timer when the recipient opens it. In a two-person chat the other person can still infer who sent it. The server removes a single-use payload on its first successful claim. For videos, the recipient downloads the encrypted parts before claiming the key. The timer starts when the viewer opens. Losing the connection at the moment of the claim can lose the message. The timer controls the display in this app. It cannot prevent copying, recording, screenshots or a modified client.
 
@@ -32,7 +34,7 @@ Each room and account uses a SQLite-backed Durable Object. The client encrypts v
 
 Use Node.js 22.19 or newer and a compatible Wrangler 4 installation. From the project root, run `node build.mjs`, then `wrangler dev --local --port 8799`. Open [the local editor](http://127.0.0.1:8799/#create). Rebuild after changing browser files.
 
-Run `python tests/letter.py`, `python tests/guide.py`, `python tests/chat.py` and `python tests/video.py` with Playwright and Chromium installed. Add `sender` to the chat test to exercise ending a thread as its creator. Tests use local storage, simulated microphone audio and a generated silent video. The chat test transfers a full 30 MB file between two browser sessions.
+Run `python tests/letter.py`, `python tests/guide.py`, `python tests/chat.py` and `python tests/video.py` with Playwright and Chromium installed. Add `sender` to the chat test to exercise ending a thread as its creator. Tests use local storage, simulated microphone audio and a generated silent video. The chat test transfers a full 30 MB file between two browser sessions. Run `python tests/video.py --capacity` locally to write about 520 MB of test data, check the media limit and verify text can still be sent. The test removes its temporary chat.
 
 For this deployment, `node build.mjs` and `wrangler deploy` publish the Worker. GitHub Pages publishes the root of `main`. For a fork, configure your own Worker name, rate-limit namespaces, and URLs in the frontend before deploying.
 

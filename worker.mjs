@@ -1,7 +1,10 @@
 import { DurableObject } from "cloudflare:workers";
 
 const lifetime = 30 * 86400000;
-const maxRoom = 96 * 1024 * 1024;
+const maxRoom = 512 * 1024 * 1024;
+// Keep the last 16 MiB available for text, even in a thread full of videos.
+const mediaCeiling = maxRoom - 16 * 1024 * 1024;
+const mediaLeft = bytes => Math.max(0, mediaCeiling - bytes);
 const maxVideo = 30_000_000;
 const partSize = 2_000_000;
 const overhead = 28; // AES-GCM IV and authentication tag per chunk
@@ -11,6 +14,7 @@ const reply = (data, status = 200) => Response.json(data, {
   status, headers: {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
 });
 const fail = status => reply({error: status}, status);
+const mediaFull = bytes => reply({error:507,mediaLeft:mediaLeft(bytes)},507);
 
 export default {
   async fetch(req, env) {
@@ -82,7 +86,7 @@ export class LetterRoom extends DurableObject {
     const abandoned = this.db.exec("SELECT * FROM videos WHERE author=? AND post IS NULL",side).toArray();
     for (const item of abandoned) this.removeVideo(item);
     const {bytes,expires} = this.db.exec("SELECT bytes,expires FROM room").one();
-    if (bytes + storedBytes(size) + 512 > maxRoom) return fail(507);
+    if (storedBytes(size) + 512 > mediaLeft(bytes)) return mediaFull(bytes);
     const uid = crypto.randomUUID();
     this.db.exec("INSERT INTO videos VALUES(?,?,?,NULL,?)",uid,side,size,now + 30 * 60000);
     this.db.exec("UPDATE room SET bytes=bytes+?",storedBytes(size));
@@ -224,7 +228,7 @@ export class LetterRoom extends DurableObject {
       }
       const gone = body.revision === room.revision ? [] :
         this.db.exec("SELECT id FROM posts WHERE kind='gone'").toArray().map(p => p.id);
-      return reply({posts, lastId: room.lastId, revision:room.revision, gone});
+      return reply({posts, lastId: room.lastId, revision:room.revision, gone, mediaLeft:mediaLeft(room.bytes)});
     }
     if (action === "video-start") return this.startVideo(body.size,side,room,now);
     if (action === "video-put") {
@@ -264,7 +268,9 @@ export class LetterRoom extends DurableObject {
     if (!["text","image","voice","video"].includes(kind) || typeof box !== "string" ||
         box.length < 40 || box.length > (kind === "video" ? 512 : kind === "text" ? 14000 : 1740000) ||
         /[^a-zA-Z0-9_-]/.test(box)) return fail(400);
-    if (room.bytes + box.length > maxRoom || room.lastId >= 1500) return fail(507);
+    if (room.lastId >= 1500) return fail(507);
+    if (kind !== "text" && box.length > mediaLeft(room.bytes)) return mediaFull(room.bytes);
+    if (room.bytes + box.length > maxRoom) return fail(507);
     const id = room.lastId + 1;
     if (kind === "video") {
       const video = this.pendingVideo(body.uid,side,now);
