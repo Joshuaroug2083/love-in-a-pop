@@ -224,9 +224,9 @@ const Rooms = (() => {
       // Never try the shared code against an arbitrary selection of chats.
       const chat = chats.find(c => c.room === roomId) || (chats.length === 1 && chats[0]);
       if (chat) {
-        const item = JSON.parse(decoder.decode(await read(profile.key,"bookmark",chat.entry)));
+        const item = await readBookmark(profile,chat);
         if (current()) {
-          goToChat("#" + item.type + "=" + [chat.room,item.salt,item.secret].join("."),true,submitted);
+          goToChat("#" + item.type + "=" + [chat.room,item.salt,item.secret].join("."),true,submitted,item.peer);
         }
       } else if (chats.length) {
         status.textContent = "Tap Continue to choose the chat for this code.";
@@ -352,7 +352,19 @@ const Rooms = (() => {
     return seal(account.key,"bookmark",JSON.stringify({salt,secret,type,title,invitation}));
   }
 
-  function goToChat(hash,reopen = false,submitted = true) {
+  async function readBookmark(profile,chat) {
+    const item = JSON.parse(decoder.decode(await read(profile.key,"bookmark",chat.entry)));
+    if (item.type === "mine" && item.title?.startsWith("For ")) {
+      item.peer = item.title.slice(4);
+    } else if (item.type === "chat" && chat.nameBox) {
+      try {
+        item.peer = decoder.decode(await read(profile.key,"shelf-name/" + chat.room,chat.nameBox)).trim().slice(0,32);
+      } catch { /* A missing or unreadable label is repaired on the next unlock. */ }
+    }
+    return item;
+  }
+
+  function goToChat(hash,reopen = false,submitted = true,savedName = "") {
     lookup++;
     const initial = !invite && gate.open ? $("#secret").value.trim() : "";
     if (gate.open) gate.close();
@@ -366,6 +378,7 @@ const Rooms = (() => {
     card.classList.remove("open");
     if (!setup(showNote)) return;
     invite.reopen = reopen;
+    invite.savedName = savedName;
     handleClick();
     if (initial && account && gate.open && submitted) {
       $("#secret").value = "";
@@ -388,16 +401,16 @@ const Rooms = (() => {
       shelf.textContent = chats.length ? "" : "Your chats will appear here after you create or accept an invitation.";
       for (const chat of chats) {
         let item;
-        try { item = JSON.parse(decoder.decode(await read(account.key,"bookmark",chat.entry))); }
+        try { item = await readBookmark(account,chat); }
         catch { continue; }
         const line = document.createElement("button");
         const name = document.createElement("strong");
         const date = document.createElement("small");
-        const label = item.title || "Invitation";
-        name.textContent = label;
+        name.dir = "auto";
+        name.textContent = item.peer || item.title || "Private invitation";
         date.textContent = new Date(chat.added).toLocaleString([], {month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}) + "  ·  " + chat.room.slice(-5);
         line.append(name,date);
-        line.onclick = () => goToChat("#" + item.type + "=" + [chat.room,item.salt,item.secret].join("."),!!phone);
+        line.onclick = () => goToChat("#" + item.type + "=" + [chat.room,item.salt,item.secret].join("."),!!phone,true,item.peer);
         const row = document.createElement("div");
         row.className = "chat-row";
         row.append(line);
@@ -481,7 +494,7 @@ const Rooms = (() => {
     try {
       response = await fetch("/api/" + path, {
         method:"POST",headers,body:binary ? data.part : JSON.stringify(data),cache:"no-store",
-        credentials:"omit",redirect:"error",keepalive:action === "forget",signal:AbortSignal.timeout(binary || action === "video-get" ? 120000 : 30000)
+        credentials:"omit",redirect:"error",keepalive:action === "forget" || action === "shelf-name",signal:AbortSignal.timeout(binary || action === "video-get" ? 120000 : 30000)
       });
     } catch {
       throw Error("Couldn’t connect. Check your internet and try again.");
@@ -582,22 +595,35 @@ const Rooms = (() => {
     return true;
   }
 
-  async function peerName(room,names,note) {
+  async function saveSenderName(profile,room,name) {
+    // The name only becomes available after the shared code has unlocked the chat.
+    // Encrypt just the display label for My chats. Never copy the opening message.
+    const box = await seal(profile.key,"shelf-name/" + room.id,name);
+    await api("shelf-name",{box},room,profile);
+  }
+
+  async function peerName(room,names,note,savedName,profile) {
     const owner = room.side === "owner";
     const fallback = owner ? "Recipient" : "Anonymous";
     try {
       const labels = names ? JSON.parse(decoder.decode(await read(room.key,"chat-names",names))) : note;
-      let value = owner ? labels?.name : labels?.from;
+      if (!owner && labels) {
+        const sender = (typeof labels.from === "string" && labels.from.trim().slice(0,32)) || "Anonymous";
+        if (!room.tab && profile && account === profile && sender !== savedName) {
+          saveSenderName(profile,room,sender).catch(() => { /* Retry on the next unlock. */ });
+        }
+        return sender;
+      }
+      if (!labels && savedName) return savedName;
+      let value = labels?.name;
       if (!labels && room.tab?.alias) {
         value = decoder.decode(await read(room.key,"peer-name",room.tab.alias));
-      } else if (!labels && owner && account) {
-        // An older single-use greeting may already be gone. The sender's
-        // encrypted bookmark still has the original "For <recipient>" title.
-        const {chats} = await api("list");
+      } else if (!labels && profile && !room.tab) {
+        // A legacy single-use greeting may already be gone on a later visit.
+        const {chats} = await api("list",{},null,profile);
         const saved = chats.find(item => item.room === room.id);
         if (saved) {
-          const entry = JSON.parse(decoder.decode(await read(account.key,"bookmark",saved.entry)));
-          if (entry.type === "mine" && entry.title?.startsWith("For ")) value = entry.title.slice(4);
+          value = (await readBookmark(profile,saved)).peer;
         }
       }
       if (typeof value === "string" && value.trim()) return value.trim().slice(0,32);
@@ -610,6 +636,7 @@ const Rooms = (() => {
     const submit = unlock.querySelector("button");
     const once = invite.type === "once";
     const context = invite;
+    const profile = account;
     button.disabled = submit.disabled = true;
     if (once) say("Opening…");
     else status.textContent = "Unlocking…";
@@ -625,7 +652,7 @@ const Rooms = (() => {
       room.notified = data.lastId ?? 0;
       room.once = data.once;
       const note = data.intro ? JSON.parse(decoder.decode(await read(k.key,"letter",data.intro))) : null;
-      if (data.chat) room.peerName = await peerName(room,data.names,note);
+      if (data.chat) room.peerName = await peerName(room,data.names,note,context.savedName,profile);
       const alias = secret && data.chat && !data.names && data.once ? await seal(k.key,"peer-name",room.peerName) : null;
       if (!once && (!gate.open || invite !== context)) return;
       $("#secret").value = "";

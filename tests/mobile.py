@@ -237,7 +237,7 @@ with sync_playwright() as engine:
         waitFor(g,'#secret')
         clicked(g,'#choose-chat')
         waitFor(g,'#shelf button')
-        expect(g.locator('#shelf strong')).to_have_text('Private invitation')
+        expect(g.locator('#shelf strong')).to_have_text('Jamie')
         clicked(g,'#shelf button')
         open_code(g,phrase)
         # Simulate two bookmarks with a stale last-room selection. Only the

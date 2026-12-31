@@ -37,7 +37,7 @@ const Guide = (() => {
     ]],
     ["Return or end", "Come back later", [
       "Tap Lock when you leave. Sign in to My chats, pick your chat and type the shared code to return.",
-      "If you joined an invite, choose Private invitation. The sender can copy the invite again in My chats.",
+      "Look for their name in My chats. If they left their name blank, choose Anonymous. Open an older Private invitation once to refresh its name.",
       "On Android, remember your sign-in to start with your shared code. Either of you can tap Change code under the name. Agree on the new one first.",
       "Need space? Tap Storage. Pick the files, tap Remove selected, then confirm. They disappear for both of you.",
       "End chat closes it for both of you. Chats also close after thirty days without a new message."

@@ -32,7 +32,7 @@ Sign in through **My chats** to return. The person who created the thread can co
 
 In a browser, after you unlock a chat, refreshing it in the same tab asks for the shared code only. The app saves a room-specific sign-in token in session storage for up to 24 hours. It does not save your password, the shared code or decryption keys. **Lock** or **Sign out** clears the remembered sign-in. A fresh tab, expired sign-in or browser that blocks storage may require both steps again.
 
-The creator sees the recipient name they entered. The recipient sees the optional sender name or **Anonymous**. Names are encrypted separately so the chat can keep them after a single-use opening letter disappears. One-time messages still hide the sender label.
+In **My chats** and inside the conversation, the creator sees the recipient name they entered. The recipient sees the sender’s chosen name or **Anonymous**. The app never substitutes a username. After a successful unlock, it saves the recipient’s copy of this label encrypted with their account key. Older **Private invitation** entries refresh on the next unlock if the name is still available. A one-time opening letter stays gone, and view-once messages still hide the sender label.
 
 **Online** means the other person has this chat visible. **Away** means no visible chat on their side is currently connected. Changes arrive over a private WebSocket and the app checks for updates periodically if it disconnects. Tap **New messages** to return to the latest while reading older posts.
 

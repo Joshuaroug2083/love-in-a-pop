@@ -418,6 +418,7 @@ with sync_playwright() as engine:
         goto(g,base+'#chats')
         login(g,"b",False)
         waitFor(g,'#shelf button')
+        expect(g.locator('#shelf strong')).to_have_text('Jamie')
         snap(g,'chats')
         clicked(g,'#shelf button')
         g.fill('#secret',phrase)

@@ -34,7 +34,7 @@ export default {
       return env.ROOMS.get(id).fetch(req);
     }
     if (req.method !== "POST") return fail(403);
-    const route = /^\/api\/(login|register|list|inbox|push-device|remove-profile|create|[0-9a-f]{64}\/(?:open|key|change-code|ack|sync|watch|forget|send|media|view|end|storage|remove-media|video-start|video-put|video-get|video-cancel))$/.exec(url.pathname);
+    const route = /^\/api\/(login|register|list|inbox|push-device|remove-profile|create|[0-9a-f]{64}\/(?:open|key|shelf-name|change-code|ack|sync|watch|forget|send|media|view|end|storage|remove-media|video-start|video-put|video-get|video-cancel))$/.exec(url.pathname);
     if (!route) return fail(404);
     const [room, action] = route[1].split("/");
     const binary = action === "video-put";
@@ -418,6 +418,14 @@ export class LetterRoom extends DurableObject {
     }
     if (!room.owner) return fail(403);
 
+    if (action === "shelf-name") {
+      // Only the signed-in recipient can save a label for their own existing chat.
+      if (grant || side !== "guest" || room.partner !== user) return fail(403);
+      if (typeof body.box !== "string" || !/^[A-Za-z0-9_-]{39,256}$/.test(body.box)) return fail(400);
+      await this.env.PROFILES.getByName(user).saveName(this.ctx.id.toString(),body.box);
+      return reply({ok:true});
+    }
+
     if (action === "change-code") {
       const {wrapped,salt,next} = body;
       if (!validKey(next) || next === access?.digest ||
@@ -648,7 +656,20 @@ export class Profile extends DurableObject {
     return this.db.exec("SELECT room FROM shelf ORDER BY added DESC,room LIMIT 12 OFFSET ?",offset).toArray().map(i => i.room);
   }
 
+  hasNames() {
+    return this.db.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='shelf_names'").toArray().length > 0;
+  }
+
+  saveName(room,box) {
+    // Preserve the encrypted invitation and its original date, even for older profiles.
+    this.db.exec("CREATE TABLE IF NOT EXISTS shelf_names (room TEXT PRIMARY KEY, box TEXT NOT NULL)");
+    this.db.exec("INSERT OR REPLACE INTO shelf_names SELECT room,? FROM shelf WHERE room=?",box,room);
+  }
+
   list() {
+    if (this.hasNames()) return this.db.exec(
+      "SELECT shelf.room,entry,added,box AS nameBox FROM shelf LEFT JOIN shelf_names USING(room) ORDER BY added DESC"
+    ).toArray();
     return this.db.exec("SELECT room,entry,added FROM shelf ORDER BY added DESC").toArray();
   }
 
@@ -657,6 +678,7 @@ export class Profile extends DurableObject {
   }
 
   remove(room) {
+    if (this.hasNames()) this.db.exec("DELETE FROM shelf_names WHERE room=?",room);
     this.db.exec("DELETE FROM shelf WHERE room=?",room);
   }
 }

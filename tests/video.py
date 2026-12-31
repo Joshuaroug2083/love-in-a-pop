@@ -50,7 +50,18 @@ def test_storage():
     assert call(owner, "storage", {})["files"] == []
     call(guest, "storage", {}, 403)
     call(guest, "remove-media", {"ids": [1]}, 403)
-    call(guest, "open", {"bookmark": bookmark})
+    box = token_hex(32)
+    call(guest, "shelf-name", {"box": box}, 403)
+    grant = token_hex(32)
+    call(guest, "open", {"bookmark": bookmark, "remember": sha256(grant.encode()).hexdigest()})
+    call(owner, "shelf-name", {"box": box}, 403)
+    call(guest, "shelf-name", {"box": box}, 403, **{"X-Tab": grant})
+    call(guest, "shelf-name", {"box": "short"}, 400)
+    before = call(guest, "list", {})["chats"][0]
+    call(guest, "shelf-name", {"box": box})
+    assert call(guest, "list", {})["chats"] == [dict(before, nameBox=box)]
+    assert not call(owner, "list", {})["chats"][0].get("nameBox")
+    print("Only the signed-in guest can add a label, preserving their bookmark and date")
     for bad in ([], None, ["1"], [1.5], [-1], [0], [1, False]):
         call(owner, "remove-media", {"ids": bad}, 400)
     session = token_hex(32)
@@ -162,6 +173,7 @@ try:
     capacity = 496 * 1024 * 1024
     test_storage()
     call(owner, "end", {})
+    assert not call(guest, "list", {})["chats"]
     room = call(owner, "create", {
         "owner": sha256(owner.encode()).hexdigest(), "guest": sha256(guest.encode()).hexdigest(),
         "once": False, "intro": token_hex(32), "bookmark": bookmark,
