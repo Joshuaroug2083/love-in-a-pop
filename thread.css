@@ -191,3 +191,11 @@ body:has(#thread:not([hidden])) .home-help{display:none}
   .help{font-size:14px}
   .vanish-line{font-size:13px;gap:3px}
 }
+
+#thread #send button:is(#attach,#record){
+  display:flex;flex-direction:column;justify-content:center;align-items:center;
+  gap:2px;width:46px;min-height:46px;line-height:1;font-size:12px;font-weight:550;
+}
+#attach:not(:disabled):hover,#record:not(:disabled):not(.recording):hover{background:#ffe1eb}
+#thread #send .recording{gap:5px}
+#sample img{max-width:100%;max-height:18dvh;object-fit:contain}

@@ -593,6 +593,7 @@ const Rooms = (() => {
     $("#attach").disabled = busy || !!recorder || !!attachment;
     record.disabled = busy || !!attachment;
     record.classList.toggle("recording",!!recorder);
+    record.querySelector("span").textContent = recorder ? "Stop" : "Voice";
     record.setAttribute("aria-label",recorder ? "Stop recording" : "Record voice note");
     input.disabled = !!recorder || !!attachment || preparing;
     input.readOnly = sending;
@@ -620,7 +621,7 @@ const Rooms = (() => {
     if (!blob.size || blob.size > 1280000) throw Error("Try a smaller photo or a shorter recording.");
     attachment = {kind,blob};
     sample.replaceChildren(mediaNode(blob));
-    status.textContent = "Preview before sending.";
+    status.textContent = kind === "image" ? "Photo ready. Tap the pink arrow to send." : "Listen before sending.";
   }
 
   $("#attach").onclick = () => photo.click();
@@ -633,9 +634,25 @@ const Rooms = (() => {
     preparing = true;
     controls();
     try {
-      if (!/^image\/(png|jpeg|webp|gif)$/.test(file.type) || file.size > 15000000)
-        throw Error("Choose a JPG, PNG, GIF or WebP photo under 15 MB.");
-      const bitmap = await createImageBitmap(file);
+      if (file.size > 15000000) throw Error("Choose a photo under 15 MB.");
+      if (!/^image\/(png|jpeg|webp|gif|avif|heic|heif)$/i.test(file.type))
+        throw Error("Choose a photo such as a JPG, PNG or WebP.");
+      let bitmap;
+      try {
+        bitmap = await createImageBitmap(file);
+      } catch {
+        const pic = new Image();
+        const source = URL.createObjectURL(file);
+        try {
+          pic.src = source;
+          await pic.decode();
+          bitmap = pic;
+        } catch {
+          throw Error("This device couldn’t read the photo. Try a JPG or PNG.");
+        } finally {
+          URL.revokeObjectURL(source);
+        }
+      }
       const scale = Math.min(1,1400 / Math.max(bitmap.width,bitmap.height));
       const surface = document.createElement("canvas");
       surface.width = Math.max(1,Math.round(bitmap.width * scale));
@@ -644,7 +661,7 @@ const Rooms = (() => {
       ctx.fillStyle = "white";
       ctx.fillRect(0,0,surface.width,surface.height);
       ctx.drawImage(bitmap,0,0,surface.width,surface.height);
-      bitmap.close();
+      bitmap.close?.();
       const blob = await new Promise(resolve => surface.toBlob(resolve,"image/jpeg",.78));
       if (!blob) throw Error("Couldn’t prepare this photo.");
       if (room === active) preview("image",blob);
