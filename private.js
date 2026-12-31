@@ -79,6 +79,29 @@ const Rooms = (() => {
   }
 
   let account = null;
+  // Only a live document can reuse an unlock. Keep the non-exportable key
+  // and the two proofs needed for a fresh, server-checked open. Never keep
+  // the phrase, raw key material, messages, media or a running chat here.
+  const sessionChats = new Map();
+  function sessionFor(context) {
+    if (!account || !context.reopen || context.tab) return;
+    const entry = sessionChats.get(context.id);
+    if (entry && entry.user === account.id && entry.type === context.type &&
+        entry.salt === context.salt && entry.link === context.secret) return entry;
+  }
+  function updateLocks() {
+    $("#lock-inbox").hidden = $("#lock-gate").hidden = !sessionChats.size;
+  }
+  function forgetUnlock(room) {
+    if (room && sessionChats.get(room.id)?.key === room.key) {
+      sessionChats.delete(room.id);
+      updateLocks();
+    }
+  }
+  function clearUnlocks() {
+    sessionChats.clear();
+    updateLocks();
+  }
   let pending = null;
   let registering = false;
   const accountDialog = $("#account");
@@ -202,11 +225,11 @@ const Rooms = (() => {
       account = {id,nickname,login,key,nameSeed:await nameSeed(decode(bookmarkKey))};
       lastRoom = location.hash === "#app-alert" && profile.inboxRoom || last;
       remembered = true;
-      $("#lock").title = "Lock this chat";
     } catch { restoreIssue = true; }
   }
 
   async function forgetAccount() {
+    clearUnlocks();
     stopLibrary();
     lookup++;
     clearTab();
@@ -220,11 +243,13 @@ const Rooms = (() => {
   }
 
   function home(locked = false) {
+    clearUnlocks();
     history.replaceState(locked ? {locked:true} : null,"",location.pathname + "#app");
     location.reload();
   }
 
   function startApp(findChats = true) {
+    cancelUnlock();
     $("#gate-status").textContent = "";
     $("#gate-title").textContent = "Love in a Pop";
     $("#gate-account").textContent = account
@@ -396,9 +421,9 @@ const Rooms = (() => {
           const bookmarkKey = encode(new Uint8Array(derived.material,0,32));
           remembered = !!(await device("save",{id,nickname,login:profile.login,bookmarkKey})).ok;
           if (!remembered) window.alert("Signed in for this session. Couldn’t save your sign-in on this device.");
-          else $("#lock").title = "Lock this chat";
         } else await device("clear");
       }
+      if (profile.id !== invite?.tab?.user) clearUnlocks();
       account = profile;
       // A reloaded browser tab can only unlock its original chat. Do not
       // carry that grant over if a different account signs in from the gate.
@@ -465,6 +490,7 @@ const Rooms = (() => {
   }
 
   function goToChat(hash,reopen = false,submitted = true,savedName = "",displayName = "") {
+    cancelUnlock();
     lookup++;
     const initial = !invite && gate.open ? $("#secret").value.trim() : "";
     if (gate.open) gate.close();
@@ -516,7 +542,18 @@ const Rooms = (() => {
     const state = document.createElement("small");
     const date = document.createElement("time");
     line.append(avatar,name,date,state,badge);
-    line.onclick = () => goToChat("#" + item.type + "=" + [chat.room,item.salt,item.secret].join("."),true,true,item.originalPeer,item.peer);
+    const hash = "#" + item.type + "=" + [chat.room,item.salt,item.secret].join(".");
+    line.onclick = () => {
+      if (line.hasAttribute("aria-busy")) return;
+      const context = {id:chat.room,type:item.type,salt:item.salt,secret:item.secret,
+        reopen:true,savedName:item.originalPeer,displayName:item.peer};
+      const cached = sessionFor(context);
+      if (!cached) return goToChat(hash,true,true,item.originalPeer,item.peer);
+      // Keep the inbox interactive while checking this chat. Switching or
+      // locking again cancels this selection, even if the reply arrives late.
+      $("#secret").value = "";
+      enter(null,{context,cached,hash,line});
+    };
     row.append(line);
     let shareAgain;
     if (item.invitation) {
@@ -559,7 +596,7 @@ const Rooms = (() => {
       row.classList.toggle("unread",!!unread);
       const joinedLabel = joined && item.invitation ? "Joined" : "";
       const activity = unread ? (unread === 1 ? "New message" : "New messages") :
-        lastAt ? "Private chat" : "Start chatting";
+        sessionChats.has(chat.room) ? "Unlocked" : lastAt ? "Private chat" : "Start chatting";
       state.textContent = waiting ? "Waiting to join" : [joinedLabel,activity].filter(Boolean).join(" · ");
       const time = new Date(lastAt || added);
       const today = new Date(), yesterday = new Date();
@@ -575,6 +612,7 @@ const Rooms = (() => {
   }
 
   function showLibrary(choosing = false, available = null) {
+    cancelUnlock();
     lookup++;
     if (!account) return requireAccount(() => showLibrary(),!!invite?.tab);
     stopLibrary();
@@ -708,6 +746,7 @@ const Rooms = (() => {
   };
 
   function leaveThread() {
+    cancelUnlock();
     // Close the prior conversation without dropping the signed-in account.
     const tab = active?.tab || active?.saved;
     if (tab) api("forget",{},{...active,tab}).catch(()=>{});
@@ -846,6 +885,8 @@ const Rooms = (() => {
   }
 
   function closed(text) {
+    forgetUnlock(active);
+    cancelUnlock();
     if (text === ended) clearTab();
     dispose();
     if (gate.open) gate.close();
@@ -920,14 +961,27 @@ const Rooms = (() => {
     return fallback;
   }
 
-  async function enter(code) {
+  let pendingUnlock = null;
+  function cancelUnlock() {
+    pendingUnlock?.line?.removeAttribute("aria-busy");
+    pendingUnlock = null;
+    button.disabled = unlock.querySelector("button").disabled = false;
+  }
+
+  async function enter(code, selection = null) {
+    cancelUnlock();
     const status = $("#gate-status");
     const submit = unlock.querySelector("button");
-    const once = invite.type === "once";
-    const context = invite;
+    const context = selection?.context || invite;
+    const cached = selection?.cached;
+    const once = context.type === "once";
     const profile = account;
+    const attempt = pendingUnlock = {line:selection?.line};
+    const current = () => pendingUnlock === attempt && account === profile &&
+      (selection ? library.open : invite === context && (once || gate.open));
     button.disabled = submit.disabled = true;
-    if (once) say("Opening…");
+    if (selection) selection.line.setAttribute("aria-busy","true");
+    else if (once) say("Opening…");
     else status.textContent = "Unlocking…";
     try {
       // The creator may follow the same link they sent. Only an exact match
@@ -937,7 +991,7 @@ const Rooms = (() => {
         const match = chats.find(entry=>entry.room === context.id);
         if (match) {
           const item = await readBookmark(profile,match);
-          if (!gate.open || invite !== context || account !== profile) return;
+          if (!current()) return;
           if (item.type === "mine" && item.salt === context.salt && item.invitation === context.secret) {
             context.type = "mine";
             context.secret = item.secret;
@@ -949,21 +1003,23 @@ const Rooms = (() => {
         }
         context.checked = true;
       }
-      if (!once && (!gate.open || invite !== context || account !== profile)) return;
-      const k = await unlockKeys(context,code);
-      if (!once && (!gate.open || invite !== context || account !== profile)) return;
-      const room = {id:context.id,key:k.key,token:await k.proof(context.secret),codeToken:k.codeToken,after:0,tab:context.tab};
-      const entry = context.type === "chat" && !context.tab ?
+      if (!current()) return;
+      const k = cached || await unlockKeys(context,code);
+      if (!current()) return;
+      const token = cached ? cached.token : await k.proof(context.secret);
+      const room = {id:context.id,key:k.key,token,codeToken:k.codeToken,after:0,tab:context.tab};
+      const entry = !cached && context.type === "chat" && !context.tab ?
         await bookmark(context.salt,context.secret,"chat","Private invitation") : null;
       const secret = !phone && !once && !context.tab ? hex(randomBytes(32)) : null;
       const remember = secret ? await hash(secret) : null;
-      if (!once && (!gate.open || invite !== context || account !== profile)) return;
+      if (!current()) return;
+      // Validate membership, expiry and the current code on every switch.
       const data = await api("open",{bookmark:entry,remember},room,profile);
-      if (!once && (!gate.open || invite !== context)) return;
+      if (!current()) return;
       room.side = data.side;
       room.notified = data.lastId ?? 0;
       room.once = data.once;
-      const note = data.intro ? JSON.parse(decoder.decode(await read(k.key,"letter",data.intro))) : null;
+      const note = data.intro && (!cached || !data.names) ? JSON.parse(decoder.decode(await read(k.key,"letter",data.intro))) : null;
       let nicknameBox;
       if (data.chat) {
         room.originalPeer = await peerName(room,data.names,note,context.savedName,profile);
@@ -980,8 +1036,13 @@ const Rooms = (() => {
         await applyNames(room,data.labels);
       }
       const alias = secret && data.chat && !data.names && data.once ? await seal(k.key,"peer-name",room.originalPeer) : null;
-      if (!once && (!gate.open || invite !== context)) return;
+      if (!current()) return;
       $("#secret").value = "";
+      if (selection) {
+        invite = context;
+        history.replaceState(null,"",location.pathname + selection.hash);
+        library.close();
+      }
       if (gate.open) gate.close();
       stopConfetti();
       if (secret && data.resumeUntil) {
@@ -990,6 +1051,11 @@ const Rooms = (() => {
       }
       active = room;
       unlocked = true;
+      if (data.chat && !once) {
+        sessionChats.set(room.id,{user:profile?.id || context.tab.user,type:context.type,
+          salt:context.salt,link:context.secret,key:room.key,token:room.token,codeToken:room.codeToken});
+        updateLocks();
+      }
       if (data.chat && remembered) {
         lastRoom = room.id;
         device("last",{id:account.id,room:room.id});
@@ -1004,16 +1070,26 @@ const Rooms = (() => {
       button.querySelector(".repeat").setAttribute("hidden","");
       say(data.once ? "This letter won’t reopen. Read it before you leave." : "Keep your link to come back.");
     } catch (err) {
-      if (invite !== context) return;
+      if (!current()) return;
+      if (selection) {
+        if (![401,403,410,412,428].includes(err.status)) {
+          $("#profile-error").textContent = "Couldn’t open this chat. Check your connection and tap the name to retry.";
+          return;
+        }
+        forgetUnlock({id:context.id,key:cached.key});
+        goToChat(selection.hash,true,false,context.savedName,context.displayName);
+      }
       if (err.status === 401 && context.tab) return signOut();
       if (err.status === 410) return closed(once ? err.message : "This chat has ended or expired.");
       const error = err.name === "OperationError" ? "This link appears damaged." : err.message;
       if (once) say(error);
-      else status.textContent = err.status === 403
+      else status.textContent = err.status === 428
+        ? "The shared code changed. Enter the new code to continue."
+        : err.status === 403
         ? "That code didn’t unlock this chat. Check the code or tap My chats to choose another person."
         : error;
     } finally {
-      button.disabled = submit.disabled = false;
+      if (pendingUnlock === attempt) cancelUnlock();
     }
   }
 
@@ -1258,6 +1334,7 @@ const Rooms = (() => {
   };
 
   function relock(room) {
+    forgetUnlock(room);
     if (!room || active !== room) return;
     if ($("#confirm-end").open) $("#confirm-end").close();
     if ($("#guide").open) $("#skip").click();
@@ -2139,11 +2216,20 @@ const Rooms = (() => {
     if (phone || startOnPhone) return home();
     location.reload();
   }
-  $("#lock").onclick = () => {
+  function lockAll() {
+    clearUnlocks();
+    cancelUnlock();
     if (phone || remembered) return home(true);
-    signOut();
-  };
+    if (!account) return signOut();
+    if (library.open) library.close();
+    if (gate.open) gate.close();
+    leaveThread();
+    startApp(false);
+  }
+  $("#lock").onclick = $("#lock-inbox").onclick = $("#lock-gate").onclick = lockAll;
   window.addEventListener("pagehide",() => {
+    clearUnlocks();
+    cancelUnlock();
     stopLibrary();
     if (invite) closed("Locked.");
     account = null;

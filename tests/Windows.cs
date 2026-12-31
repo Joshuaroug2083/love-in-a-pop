@@ -146,6 +146,11 @@ namespace LoveInAPop
                 await Unlock(code);
                 await WaitFor("!document.querySelector('#thread').hidden && document.querySelector('#stream').textContent.includes('Tray test')");
                 await Snap("windows-chat");
+                await Js("document.querySelector('#back-chats').click()");
+                await WaitFor("document.querySelector('#library-dialog').open && !document.querySelector('#lock-inbox').hidden && document.querySelector('#shelf strong')?.textContent==='Jamie'");
+                await Js("document.querySelector('#shelf button').click()");
+                await WaitFor("!document.querySelector('#thread').hidden && document.querySelector('#stream').textContent.includes('Tray test')");
+                Console.WriteLine("The unlocked Windows chat reopened directly from My chats.");
                 await Js("document.querySelector('#lock').click()");
                 await WaitFor(Gate + " && document.querySelector('#unlock button').textContent==='Unlock'");
                 await Js("window.confirm=()=>true;document.querySelector('#switch-account').click()");

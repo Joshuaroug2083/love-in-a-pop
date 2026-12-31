@@ -36,7 +36,8 @@ const Guide = (() => {
       "Your name stays hidden, but there are only two of you. They could still guess or take a screenshot."
     ]],
     ["Return or end", "Come back later", [
-      "Tap Lock when you leave. To return, tap My chats, choose the right name, then enter the code you agreed on with that person.",
+      "In My chats, tap a name and enter that person’s shared code once. You can switch back to any chat you’ve unlocked while the app is open.",
+      "Tap the padlock in a chat or Lock all in My chats before you leave. Closing the app or refreshing the page also locks every chat.",
       "Tap the back arrow to see all your chats. Search for a name, or tap Unread to see who sent you a message.",
       "Want to talk to someone else? Tap New chat. Use the same account and send a fresh link. Share the new code separately. Got a link? Tap Join with a link and paste it.",
       "Waiting to join means they haven’t unlocked your invite yet. You can already send messages. Joined means they got in.",

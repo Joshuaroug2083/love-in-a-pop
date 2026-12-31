@@ -132,8 +132,11 @@ button:disabled{opacity:.62;cursor:default}
 #empty-search{padding:20px 0;margin:0}
 #library-dialog .options{margin:0;gap:clamp(6px,4vw,22px);flex-wrap:wrap}
 #library-dialog .options button{min-height:44px;font-size:15px;text-decoration:none;padding-inline:4px}
-#join-existing{display:flex;align-items:center;justify-content:center;gap:9px;min-height:48px;width:100%;font-size:16px;color:#a4154a;margin:10px 0 2px;background:#fff0f5;border-radius:16px}
-#join-existing:hover,#chat-tabs [aria-pressed=false]:hover{background:#ffe1ec}
+.inbox-actions{display:flex;gap:8px;margin:10px 0 2px}
+.inbox-actions button{display:flex;align-items:center;justify-content:center;gap:6px;min-height:48px;padding:0 14px;font-size:16px;color:#a4154a;background:#fff0f5;border-radius:16px}
+#join-existing{flex:1}
+.inbox-actions button:hover,#chat-tabs [aria-pressed=false]:hover{background:#ffe1ec}
+@media(max-width:370px){.inbox-actions button{font-size:14px;padding:0 8px;gap:4px}}
 #remove-profile{display:block;margin:0 auto 8px;text-decoration:underline;min-height:38px;font-size:14px}
 #profile-error:empty{display:none}
 .vanish-line{display:flex;align-items:center;justify-content:flex-end;gap:9px;margin-bottom:6px;font-size:14px;padding-right:3px}
@@ -215,6 +218,9 @@ body:has(#thread:not([hidden])) .home-help{display:none}
 #shelf .has-unread strong{color:#83123e;font-weight:650}
 #shelf .chat-row button:nth-child(2){position:absolute;right:0;top:34px;padding:8px 6px;min-height:40px;color:#b9124b;font-size:14px;text-decoration:underline;text-underline-offset:3px;border-radius:12px}
 #shelf .waiting small{grid-column:2/4;padding-right:82px}
+#shelf button[aria-busy=true]{background:#fff0f5;cursor:progress}
+#shelf button[aria-busy=true] small{visibility:hidden;grid-area:2/2/3/3}
+#shelf button[aria-busy=true]::after{content:"Opening…";grid-area:2/2/3/3;font-size:14px;color:#aa154e}
 @media(max-width:390px){
   #library-dialog .sheet{padding:19px 17px 14px}
   #shelf .chat-row button:first-child{grid-template-columns:40px minmax(0,1fr) auto;column-gap:8px}

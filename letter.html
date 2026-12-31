@@ -18,16 +18,16 @@
   <link rel="icon" href="heart.svg" type="image/svg+xml">
   <link rel="stylesheet" href="love.css?v=7">
   <script defer src="love.js?v=7"></script>
-  <link rel="stylesheet" href="thread.css?v=24">
+  <link rel="stylesheet" href="thread.css?v=25">
   <script defer src="voice.js?v=1"></script>
   <script defer src="expressions.js?v=2"></script>
   <script defer src="writing.js?v=2"></script>
-  <script defer src="guide.js?v=19"></script>
+  <script defer src="guide.js?v=20"></script>
   <script defer src="storage.js?v=11"></script>
   <script defer src="realtime.js?v=16"></script>
   <script defer src="replies.js?v=14"></script>
   <script defer src="receipts.js?v=12"></script>
-  <script defer src="private.js?v=24"></script>
+  <script defer src="private.js?v=25"></script>
   <script defer src="notes.js?v=13"></script>
 </head>
 <body>
@@ -396,10 +396,16 @@
     <div id="shelf"></div>
     <p id="empty-search" class="intro" role="status" hidden></p>
     <p class="sr-only" role="status" id="unread-status"></p>
-    <button id="join-existing" type="button">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 14 4-4m-6-1 3-3a5 5 0 1 1 7 7l-2 2M8 9l-2 2a5 5 0 1 0 7 7l3-3"/></svg>
-      Join with a link
-    </button>
+    <div class="inbox-actions">
+      <button id="join-existing" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 14 4-4m-6-1 3-3a5 5 0 1 1 7 7l-2 2M8 9l-2 2a5 5 0 1 0 7 7l3-3"/></svg>
+        Join with a link
+      </button>
+      <button id="lock-inbox" type="button" hidden aria-label="Lock all chats">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></svg>
+        Lock all
+      </button>
+    </div>
     <div class="options">
       <button type="button" data-guide="6" class="help">Help</button>
       <a class="app-updates" href="https://joshuaroug2083.github.io/love-in-a-pop/android/?from=app">App updates</a>
@@ -440,6 +446,7 @@
       <button type="button" id="app-create">＋ New chat</button>
     </div>
     <div class="gate-actions">
+      <button type="button" id="lock-gate" hidden aria-label="Lock all chats">Lock all</button>
       <button type="button" id="switch-account">Sign out</button>
       <a class="app-updates" href="https://joshuaroug2083.github.io/love-in-a-pop/android/?from=app">App updates</a>
     </div>
@@ -548,7 +555,7 @@
       <svg viewBox="0 0 100 100" aria-hidden="true"><use href="#red" width="100" height="100"/></svg>
       <div><h1 id="thread-title" dir="auto">Just us two</h1>
         <small id="connection" role="status">Connecting…</small></div>
-      <button type="button" id="lock" title="Lock chat" aria-label="Lock chat">
+      <button type="button" id="lock" title="Lock all chats" aria-label="Lock all chats">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></svg>
       </button>
       <button id="chat-more" aria-controls="chat-menu" aria-expanded="false" title="Chat menu" aria-label="Chat menu" type="button">
