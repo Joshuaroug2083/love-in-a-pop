@@ -106,18 +106,14 @@ const Rooms = (() => {
       try { localStorage.setItem(remindAt,String(Date.now() + 86400000)); } catch {}
       upgrade.close();
     };
-    // A native Android update dialog can already have focus on 1.2.0.
-    if (document.hidden || !document.hasFocus()) return;
+    // An Android WebView can start without document focus, even when visible.
+    // Only an explicit choice (including Back) should dismiss this reminder.
     return new Promise(resolve => {
       $("#upgrade-later").onclick = later;
       $("#upgrade-now").onclick = later;
       upgrade.oncancel = later;
-      upgrade.onclose = () => {
-        window.removeEventListener("blur",later);
-        resolve();
-      };
+      upgrade.onclose = resolve;
       upgrade.showModal();
-      window.addEventListener("blur",later,{once:true});
     });
   }
   if (phone) {
@@ -138,7 +134,8 @@ const Rooms = (() => {
         requests.delete(seq);
         resolve(value);
       };
-      const timeout = setTimeout(() => finish({}),5000);
+      // Cold Android WebViews can take longer to deliver the first account reply.
+      const timeout = setTimeout(() => finish({}),op === "read" ? 10000 : 5000);
       requests.set(seq,finish);
       try { phone.postMessage(JSON.stringify({op,seq,...fields})); }
       catch { finish({}); }
@@ -147,8 +144,16 @@ const Rooms = (() => {
 
   async function restoreMobile() {
     if (!phone) return;
-    const {profile,ok,versionCode} = await device("read");
-    if (ok && versionCode == null) await offerUpgrade();
+    const {profile,versionCode} = await device("read");
+    // Older bridges can also time out on a cold start. A successful version
+    // signal survives delays on later launches. This flag holds no user data.
+    let nativeUpdates = Number.isInteger(versionCode) || /\bLoveInAPop\/\d+\b/.test(navigator.userAgent);
+    try {
+      const key = "love-in-a-pop.versioned-updater";
+      if (nativeUpdates) localStorage.setItem(key,"1");
+      else nativeUpdates = localStorage.getItem(key) === "1";
+    } catch {}
+    if (!nativeUpdates) await offerUpgrade();
     if (!profile?.id) return;
     try {
       const {id,nickname,login,bookmarkKey,last} = profile;

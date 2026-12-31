@@ -93,6 +93,8 @@ public final class MainActivity extends Activity {
         web.setSaveEnabled(false);
         web.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
         WebSettings settings = web.getSettings();
+        // The launch page can detect the built-in updater before the vault replies.
+        settings.setUserAgentString(settings.getUserAgentString() + " LoveInAPop/" + BuildConfig.VERSION_CODE);
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
         settings.setSaveFormData(false);

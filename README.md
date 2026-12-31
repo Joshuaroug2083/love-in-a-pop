@@ -22,7 +22,7 @@ Allow notifications for private alerts without message previews. With a remember
 
 Starting with version 1.2, the Android app checks for a newer signed release when it starts. Tap **Update** to download it in the app, then confirm the installation in Android. **Later** snoozes that version for one day. **App updates** on the shared code screen and in **My chats** checks at any time. Users of 1.0 and 1.1 install the updater once from the landing page. Keep the current installation to retain the remembered sign-in.
 
-Builds through 1.2.0 share the same unversioned Android bridge. The hosted app offers **Update now** on launch and remembers a dismissal for 24 hours. The link opens the official download page on 1.0 and 1.1 and the native check on 1.2.0. Starting in 1.2.1 the bridge reports the build number and only the native updater prompts. Ordinary web visitors do not see the Android reminder.
+Builds through 1.2.0 share the same unversioned Android bridge. The hosted app offers **Update now** on launch and remembers a dismissal for 24 hours. The link opens the official download page on 1.0 and 1.1 and the native check on 1.2.0. Starting in 1.2.1 the bridge reports the build number. From 1.2.2 the WebView also identifies the build in the user agent, so a delayed account reply can’t trigger the older reminder. Only the built-in updater prompts on these builds. Ordinary web visitors do not see the Android reminder.
 
 The Android code screen uses the chat selected by a notification, the last available chat or the account’s only chat. If several chats are possible, choose one explicitly. Only that chat checks the shared code. **My chats** always opens the list.
 
