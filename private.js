@@ -166,6 +166,7 @@ const Rooms = (() => {
   }
 
   async function forgetAccount() {
+    stopLibrary();
     lookup++;
     clearTab();
     account = null;
@@ -387,59 +388,139 @@ const Rooms = (() => {
   }
 
   let showNote;
-  async function showLibrary(choosing = false, available = null) {
+  let stopLibrary = () => {};
+  library.addEventListener("close",() => { if (!library.open) stopLibrary(); });
+
+  function chatRow(chat,item) {
+    const row = document.createElement("div");
+    row.className = "chat-row";
+    const line = document.createElement("button");
+    const heading = document.createElement("span");
+    heading.className = "chat-heading";
+    const name = document.createElement("strong");
+    name.dir = "auto";
+    name.textContent = item.peer || item.title || "Private invitation";
+    const badge = document.createElement("span");
+    badge.className = "unread-count";
+    badge.setAttribute("role","img");
+    const date = document.createElement("small");
+    heading.append(name,badge);
+    line.append(heading,date);
+    line.onclick = () => goToChat("#" + item.type + "=" + [chat.room,item.salt,item.secret].join("."),!!phone,true,item.peer);
+    row.append(line);
+    if (item.invitation) {
+      const shareAgain = document.createElement("button");
+      shareAgain.textContent = "Copy invite";
+      shareAgain.onclick = async () => {
+        const link = location.origin + "/#chat=" + [chat.room,item.salt,item.invitation].join(".");
+        try {
+          await navigator.clipboard.writeText(link);
+          shareAgain.textContent = "Copied!";
+        } catch {
+          const field = document.createElement("input");
+          field.readOnly = true;
+          field.setAttribute("aria-label","Invitation link");
+          field.value = link;
+          row.append(field);
+          field.select();
+          shareAgain.textContent = "Select link";
+          shareAgain.onclick = () => field.select();
+        }
+      };
+      row.append(shareAgain);
+    }
+    function update({unread = 0,lastAt,added}) {
+      line.classList.toggle("has-unread",unread > 0);
+      badge.hidden = !unread;
+      if (unread) {
+        badge.textContent = String(unread);
+        badge.setAttribute("aria-label",unread + (unread === 1 ? " unread message" : " unread messages"));
+      } else {
+        badge.textContent = "";
+        badge.removeAttribute("aria-label");
+      }
+      const time = new Date(lastAt || added);
+      date.textContent = time.toLocaleString([], {month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}) + "  ·  " + chat.room.slice(-5);
+      date.title = (lastAt ? "Last message · " : "Invitation · ") + time.toLocaleString();
+    }
+    return {row,update,entry:chat.entry,nameBox:chat.nameBox};
+  }
+
+  function showLibrary(choosing = false, available = null) {
     lookup++;
     if (!account) return requireAccount(() => showLibrary());
+    stopLibrary();
     if (!library.open) library.showModal();
     $("#library-title").textContent = choosing ? "Choose a chat" : "My chats";
     $("#profile-name").textContent = choosing ? "Tap the chat that goes with your code." : "Signed in as " + account.nickname;
     const shelf = $("#shelf");
-    shelf.textContent = "Loading…";
-    try {
-      const chats = available || (await api("list")).chats;
-      $("#remove-profile").hidden = !!chats.length;
-      shelf.textContent = chats.length ? "" : "Your chats will appear here after you create or accept an invitation.";
+    const profile = account;
+    let rows = new Map(), stopped = false, loaded = false;
+    const current = () => !stopped && library.open && account === profile;
+    $("#remove-profile").hidden = true;
+    $("#profile-error").textContent = "";
+    shelf.textContent = navigator.onLine ? "Loading…" : "Connect to the internet to see your chats.";
+
+    async function render(chats) {
+      const next = new Map();
+      let total = 0;
       for (const chat of chats) {
-        let item;
-        try { item = await readBookmark(account,chat); }
-        catch { continue; }
-        const line = document.createElement("button");
-        const name = document.createElement("strong");
-        const date = document.createElement("small");
-        name.dir = "auto";
-        name.textContent = item.peer || item.title || "Private invitation";
-        date.textContent = new Date(chat.added).toLocaleString([], {month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}) + "  ·  " + chat.room.slice(-5);
-        line.append(name,date);
-        line.onclick = () => goToChat("#" + item.type + "=" + [chat.room,item.salt,item.secret].join("."),!!phone,true,item.peer);
-        const row = document.createElement("div");
-        row.className = "chat-row";
-        row.append(line);
-        if (item.invitation) {
-          const shareAgain = document.createElement("button");
-          shareAgain.textContent = "Copy invite";
-          shareAgain.onclick = async () => {
-            const link = location.origin + "/#chat=" + [chat.room,item.salt,item.invitation].join(".");
-            try {
-              await navigator.clipboard.writeText(link);
-              shareAgain.textContent = "Copied!";
-            } catch {
-              const field = document.createElement("input");
-              field.readOnly = true;
-              field.setAttribute("aria-label","Invitation link");
-              field.value = link;
-              row.after(field);
-              field.select();
-              shareAgain.textContent = "Select link";
-              shareAgain.onclick = () => field.select();
-            }
-          };
-          row.append(shareAgain);
+        let view = rows.get(chat.room);
+        if (!view || view.entry !== chat.entry || view.nameBox !== chat.nameBox) {
+          let item;
+          try { item = await readBookmark(profile,chat); }
+          catch { continue; }
+          if (!current()) return;
+          view = chatRow(chat,item);
         }
-        shelf.append(row);
+        next.set(chat.room,view);
+        total += chat.unread || 0;
       }
-    } catch (error) {
-      shelf.textContent = error.message;
+      if (!current()) return;
+      $("#profile-error").textContent = "";
+      $("#remove-profile").hidden = !!chats.length;
+      if (!loaded || !rows.size) shelf.textContent = "";
+      if (!next.size) shelf.textContent = chats.length
+        ? "Couldn’t load your chats. Try signing in again."
+        : "Your chats will appear here after you create or accept an invitation.";
+
+      // Keep existing buttons and focus intact while a conversation moves.
+      const focus = shelf.contains(document.activeElement) ? document.activeElement : null;
+      for (const [id,view] of rows) if (next.get(id) !== view) view.row.remove();
+      let index = 0;
+      for (const chat of chats) {
+        const view = next.get(chat.room);
+        if (!view) continue;
+        view.update(chat);
+        const position = shelf.children[index++];
+        if (view.row !== position) shelf.insertBefore(view.row,position || null);
+      }
+      if (focus?.isConnected && focus !== document.activeElement) focus.focus({preventScroll:true});
+      const status = $("#unread-status");
+      const message = total + (total === 1 ? " unread message" : " unread messages");
+      if (message !== status.textContent) status.textContent = message;
+      rows = next;
+      loaded = true;
     }
+
+    const stop = watchLibrary({
+      ticket:() => hex(randomBytes(32)),
+      load:async (offset,key) => api("list",{activity:true,offset,watch:key ? await hash(key) : null},null,profile),
+      render,
+      failed:error => {
+        if (!current()) return;
+        if (loaded) $("#profile-error").textContent = "Couldn’t refresh your chats. Retrying…";
+        else if (available) render(available);
+        else shelf.textContent = error.message;
+      }
+    });
+    stopLibrary = () => {
+      stopped = true;
+      stop();
+      shelf.replaceChildren();
+      $("#unread-status").textContent = "";
+      stopLibrary = () => {};
+    };
   }
 
   $("#remove-profile").onclick = async () => {
@@ -1491,6 +1572,7 @@ const Rooms = (() => {
   }
   $("#lock").onclick = () => remembered ? home() : signOut();
   window.addEventListener("pagehide",() => {
+    stopLibrary();
     if (invite) closed("Locked.");
     account = null;
   });

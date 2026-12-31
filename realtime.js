@@ -1,5 +1,94 @@
 "use strict";
 
+// One account socket invalidates a visible chat list. It carries no chat data
+// and never opens a room, announces presence or sends delivery/read receipts.
+function watchLibrary({ticket,load,render,failed}) {
+  let socket, timeout, timer, busy = false, again = false, stopped = false;
+  const visible = () => !stopped && !document.hidden && navigator.onLine;
+
+  function schedule(delay) {
+    clearTimeout(timer);
+    timer = visible() ? setTimeout(() => { timer = null; refresh(); },delay) : null;
+  }
+
+  function disconnect() {
+    clearTimeout(timeout);
+    const previous = socket;
+    socket = null;
+    previous?.close();
+  }
+
+  function subscribe(id,key) {
+    const url = new URL("/api/" + id + "/shelf-live",location.origin);
+    url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+    const ws = socket = new WebSocket(url,["shelf",key]);
+    timeout = setTimeout(() => ws.close(),12000);
+    ws.onopen = () => {
+      if (socket !== ws) return;
+      clearTimeout(timeout);
+      schedule(100); // Catch changes during the initial request and handshake.
+    };
+    ws.onmessage = e => {
+      if (socket === ws && e.data === "refresh") schedule(200);
+    };
+    ws.onclose = () => {
+      if (socket !== ws) return;
+      clearTimeout(timeout);
+      socket = null;
+      schedule(6000);
+    };
+  }
+
+  async function refresh() {
+    if (!visible()) return;
+    if (busy) { again = true; return; }
+    busy = true;
+    let delay = 8000;
+    try {
+      const key = !socket && window.WebSocket ? ticket() : null;
+      const rows = new Map();
+      for (let offset=0; ; offset+=12) {
+        const page = await load(offset,offset === 0 ? key : null);
+        if (!visible()) return;
+        for (const chat of page.chats) rows.set(chat.room,chat);
+        if (!offset && key && page.live) {
+          try { subscribe(page.live,key); } catch { disconnect(); }
+        }
+        if (!page.more) break;
+      }
+      const chats = Array.from(rows.values()).sort((a,b) =>
+        (b.lastAt || 0) - (a.lastAt || 0) || b.added - a.added);
+      await render(chats);
+      if (socket) delay = 90000;
+    } catch (error) {
+      if (error.status === 429) delay = 60000;
+      if (visible()) failed(error);
+    } finally {
+      busy = false;
+      if (again) schedule(100);
+      else if (!timer) schedule(delay);
+      again = false;
+    }
+  }
+
+  function resume() {
+    if (visible()) schedule(0);
+    else { clearTimeout(timer); disconnect(); }
+  }
+  window.addEventListener("online",resume);
+  window.addEventListener("offline",resume);
+  document.addEventListener("visibilitychange",resume);
+  refresh();
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+    disconnect();
+    window.removeEventListener("online",resume);
+    window.removeEventListener("offline",resume);
+    document.removeEventListener("visibilitychange",resume);
+  };
+}
+
 // An authenticated one-use ticket opens the presence and notification channel.
 // Fetch fresh state on every connection so changes during an outage aren't missed.
 function watchChat({room,ticket,changed,ended,relock,presence,incoming}) {

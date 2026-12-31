@@ -34,6 +34,8 @@ In a browser, after you unlock a chat, refreshing it in the same tab asks for th
 
 In **My chats** and inside the conversation, the creator sees the recipient name they entered. The recipient sees the sender’s chosen name or **Anonymous**. The app never substitutes a username. After a successful unlock, it saves the recipient’s copy of this label encrypted with their account key. Older **Private invitation** entries refresh on the next unlock if the name is still available. A one-time opening letter stays gone, and view-once messages still hide the sender label.
 
+**My chats** updates while open. The pink number beside each name counts messages you haven’t read. Looking at the list leaves them unread. A view-once message counts until you open it. The most recent remaining message from either person puts that chat first. Invitations without messages follow in date order.
+
 **Online** means the other person has this chat visible. **Away** means no visible chat on their side is currently connected. Changes arrive over a private WebSocket and the app checks for updates periodically if it disconnects. Tap **New messages** to return to the latest while reading older posts.
 
 **Typing…** and **Recording voice note…** are temporary activity signals. Drafts and recordings stay local until sent. One tick means sent, two muted ticks mean the other device received the message or a private notification update, and two pink ticks mean the message appeared in the visible chat. This does not confirm playback. View-once posts disappear when opened.

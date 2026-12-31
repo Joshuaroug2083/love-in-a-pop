@@ -240,16 +240,24 @@ with sync_playwright() as engine:
         expect(g.locator('#shelf strong')).to_have_text('Jamie')
         clicked(g,'#shelf button')
         open_code(g,phrase)
-        # Simulate two bookmarks with a stale last-room selection. Only the
+        # A stale selection with the newest message on page two. Only the
         # explicitly selected, real room should receive a request to unlock.
         g.evaluate("()=>{const m=JSON.parse(localStorage.mock);m.last='0'.repeat(64);localStorage.mock=JSON.stringify(m)}")
-        def two_rows(route):
-            response=route.fetch()
+        def two_pages(route):
+            request=route.request.post_data_json
+            response=route.fetch(post_data='{}')
             items=response.json()['chats']
             assert len(items)==1
-            other={**items[0],'room':'1'*64}
-            route.fulfill(response=response,json={'chats':[other,items[0]]})
-        g.route('**/api/list',two_rows)
+            others=[{**items[0],'room':format(i,'064x'),'lastAt':1000+i,'unread':1} for i in range(1,13)]
+            recent={**items[0],'lastAt':3000,'unread':1500}
+            if not request.get('activity'):
+                route.fulfill(response=response,json={'chats':others+items})
+            elif request['offset']==0:
+                route.fulfill(response=response,json={'chats':others,'more':True})
+            else:
+                assert request['offset']==12
+                route.fulfill(response=response,json={'chats':[recent],'more':False})
+        g.route('**/api/list',two_pages)
         requested=[]
         def log_key(request):
             if request.url.endswith('/key'): requested.append(request.url.split('/')[-2])
@@ -260,12 +268,14 @@ with sync_playwright() as engine:
         g.fill('#secret',phrase)
         clicked(g,'#unlock button')
         expect(g.locator('#library-title')).to_have_text('Choose a chat')
-        expect(g.locator('#shelf strong')).to_have_count(2)
+        expect(g.locator('#shelf strong')).to_have_count(13)
+        expect(g.locator('#shelf strong').first).to_have_text('Jamie')
+        expect(g.locator('#shelf .unread-count').first).to_have_text('1500')
         assert not requested
-        g.locator('#shelf button').nth(1).click()
+        g.locator('#shelf button').first.click()
         waitFor(g,'#thread')
         assert requested==[saved['last']]
-        g.unroute('**/api/list',two_rows)
+        g.unroute('**/api/list',two_pages)
         g.remove_listener('request',log_key)
         print('Multiple chats required selection and only the chosen chat received an unlock',flush=True)
         print('Android account restore and web tab re-entry passed',flush=True)

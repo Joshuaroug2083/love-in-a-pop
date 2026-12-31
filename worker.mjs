@@ -26,12 +26,13 @@ export default {
     if (req.headers.get("Origin") !== url.origin) return fail(403);
     const ip = req.headers.get("CF-Connecting-IP") || "local";
     if (req.method === "GET" && req.headers.get("Upgrade")?.toLowerCase() === "websocket") {
-      const match = /^\/api\/([0-9a-f]{64})\/live$/.exec(url.pathname);
+      const match = /^\/api\/([0-9a-f]{64})\/(live|shelf-live)$/.exec(url.pathname);
       if (!match) return fail(404);
       if (!(await env.TRANSFERS.limit({key:ip})).success) return fail(429);
+      const space = match[2] === "live" ? env.ROOMS : env.PROFILES;
       let id;
-      try { id = env.ROOMS.idFromString(match[1]); } catch { return fail(410); }
-      return env.ROOMS.get(id).fetch(req);
+      try { id = space.idFromString(match[1]); } catch { return fail(410); }
+      return space.get(id).fetch(req);
     }
     if (req.method !== "POST") return fail(403);
     const route = /^\/api\/(login|register|list|inbox|push-device|remove-profile|create|[0-9a-f]{64}\/(?:open|key|shelf-name|change-code|ack|sync|watch|forget|send|media|view|end|storage|remove-media|video-start|video-put|video-get|video-cancel))$/.exec(url.pathname);
@@ -84,6 +85,24 @@ export default {
         return reply({items:items.filter(Boolean),more:ids.length === 12});
       }
       if (room === "remove-profile") return await profile.dropEmpty(await verifier(login)) ? reply({ok:true}) : fail(422);
+      if (room === "list") {
+        const body = await req.json().catch(() => null);
+        if (body?.activity === true) {
+          // Only My chats needs the room summaries. Code entry and background
+          // notifications retain their original, cheaper requests.
+          const offset = body.offset ?? 0;
+          if (!Number.isSafeInteger(offset) || offset < 0 || offset > 1000000) return fail(400);
+          if (body.watch != null && (!validKey(body.watch) || offset)) return fail(400);
+          const live = body.watch ? await profile.watchList(body.watch) : null;
+          const rows = await profile.list(offset);
+          const chats = await Promise.all(rows.slice(0,12).map(async chat => {
+            const thread = env.ROOMS.get(env.ROOMS.idFromString(chat.room));
+            const info = await thread.inbox(user,0,true);
+            return info ? {...chat,...info} : null;
+          }));
+          return reply({chats:chats.filter(Boolean),more:rows.length>12,live});
+        }
+      }
       if (!fresh && !action) return reply({chats:await profile.list()});
     }
     let id;
@@ -143,6 +162,13 @@ export class LetterRoom extends DurableObject {
         else if (sender && socket.deserializeAttachment()?.side !== sender) socket.send("message:" + id);
         else socket.send("update");
       } catch { /* The client will catch up when it reconnects. */ }
+    }
+  }
+
+  // A list refresh is best effort and never part of committing a message.
+  refreshLists(...users) {
+    for (const user of users) if (user) {
+      this.ctx.waitUntil(this.env.PROFILES.getByName(user).listChanged().catch(() => {}));
     }
   }
 
@@ -280,6 +306,7 @@ export class LetterRoom extends DurableObject {
         this.db.exec("UPDATE room SET bytes=bytes-?,revision=revision+?",freed,removed.length);
       });
       this.notify();
+      this.refreshLists(room.creator,room.partner);
     }
     return reply({removed,freed,mediaLeft:mediaLeft(room.bytes-freed),
       files:files.filter(file => !selected.has(file.id))});
@@ -299,12 +326,22 @@ export class LetterRoom extends DurableObject {
 
   // A notification can confirm delivery, but never mark a message read.
   // Only the two members may receive even this limited unread summary.
-  inbox(user,through) {
+  inbox(user,through,activity = false) {
     if (!this.exists()) return null;
     const room = this.db.exec("SELECT creator,partner,lastId,expires FROM room").toArray()[0];
     if (!room || !user || room.expires <= Date.now()) return null;
     const sender = user === room.creator ? "guest" : user === room.partner ? "owner" : null;
     if (!sender) return null;
+    if (activity) {
+      // A read-only count of their unread posts, plus the latest remaining
+      // message from either side. Consumed and removed posts are tombstones.
+      const receipts = this.exists("receipts");
+      return this.db.exec(`
+        SELECT COUNT(CASE WHEN p.author=? ${receipts ? "AND COALESCE(r.state,0)<2" : ""} THEN 1 END) AS unread,
+               MAX(p.at) AS lastAt
+        FROM posts p ${receipts ? "LEFT JOIN receipts r ON r.post=p.id" : ""}
+        WHERE p.kind!='gone'`,sender).one();
+    }
     if (through > 0 && through <= room.lastId) {
       this.ensureReceipts();
       const changed = this.db.exec(`
@@ -473,7 +510,10 @@ export class LetterRoom extends DurableObject {
         WHERE p.author!=? AND p.kind!='gone' AND (p.duration=0 OR (j.value ->> 1)=1)
           AND COALESCE(r.state,0)<(j.value ->> 1)
         GROUP BY p.id`,JSON.stringify(items),side);
-      if (change.rowsWritten) this.notify();
+      if (change.rowsWritten) {
+        this.notify();
+        if (items.some(([,state]) => state === 2)) this.refreshLists(user);
+      }
       return reply({ok:true});
     }
     if (action === "sync") {
@@ -530,6 +570,7 @@ export class LetterRoom extends DurableObject {
       this.db.exec("UPDATE posts SET box=NULL, kind='gone', author=NULL, duration=0 WHERE id=?",body.id);
       this.db.exec("UPDATE room SET revision=revision+1, bytes=bytes-?",post.box.length);
       this.notify();
+      this.refreshLists(room.creator,room.partner);
       return reply(post);
     }
     if (action === "media") {
@@ -571,13 +612,14 @@ export class LetterRoom extends DurableObject {
     this.db.exec("UPDATE room SET expires=?, bytes=bytes+?, lastId=?",now + lifetime,box.length,id);
     this.notify(false,side,id);
     const receiver = side === "owner" ? room.partner : room.creator;
+    this.refreshLists(user);
     const visible = this.ctx.getWebSockets(side === "owner" ? "guest" : "owner")
       .some(s => s.readyState === 1 && s.deserializeAttachment()?.visible);
     if (receiver && !visible && this.env.FCM_SENDER) {
       // Push is best effort. A provider outage must never roll back a post.
       this.ctx.waitUntil(this.env.PROFILES.getByName(receiver)
         .alert(this.ctx.id.toString(),now).catch(() => {}));
-    }
+    } else this.refreshLists(receiver);
     // The original alarm checks the updated expiry before removing anything.
     return reply({id});
   }
@@ -613,8 +655,40 @@ export class Profile extends DurableObject {
   async dropEmpty(digest) {
     if (!this.db.exec("SELECT 1 FROM login WHERE digest=?",digest).toArray().length ||
         this.db.exec("SELECT 1 FROM shelf LIMIT 1").toArray().length) return false;
+    for (const socket of this.ctx.getWebSockets()) socket.close(4001,"Signed out");
     await this.ctx.storage.deleteAll();
     return true;
+  }
+
+  // A one-use ticket subscribes only to a signal that the list changed.
+  // The authenticated list endpoint is still required to obtain any data.
+  watchList(digest) {
+    const now = Date.now();
+    this.db.exec("CREATE TABLE IF NOT EXISTS list_tickets (digest TEXT PRIMARY KEY, expires INTEGER)");
+    this.db.exec("DELETE FROM list_tickets WHERE expires<=?",now);
+    this.db.exec("INSERT OR IGNORE INTO list_tickets VALUES(?,?)",digest,now+30000);
+    return this.ctx.id.toString();
+  }
+
+  async fetch(req) {
+    const [protocol,ticket] = (req.headers.get("Sec-WebSocket-Protocol") || "").split(/,\s*/);
+    if (protocol !== "shelf" || !validKey(ticket)) return fail(403);
+    const digest = await verifier(ticket);
+    if (!this.db.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='list_tickets'").toArray().length ||
+        !this.db.exec("DELETE FROM list_tickets WHERE digest=? AND expires>? RETURNING digest",digest,Date.now()).toArray().length) return fail(403);
+    const [client,server] = Object.values(new WebSocketPair());
+    this.ctx.acceptWebSocket(server);
+    return new Response(null,{status:101,webSocket:client,headers:{"Sec-WebSocket-Protocol":"shelf"}});
+  }
+
+  webSocketMessage(socket) { socket.close(1008,"Read only"); }
+  webSocketClose(socket) { socket.close(); }
+  webSocketError(socket) { socket.close(); }
+
+  listChanged() {
+    for (const socket of this.ctx.getWebSockets()) {
+      try { socket.send("refresh"); } catch { /* Refetch on reconnect. */ }
+    }
   }
 
   linkDevice(binding,token) {
@@ -637,6 +711,7 @@ export class Profile extends DurableObject {
   }
 
   async alert(room,at) {
+    this.listChanged();
     if (!this.hasDevices() || !this.db.exec("SELECT 1 FROM shelf WHERE room=?",room).toArray().length) return;
     const devices = this.db.exec("SELECT binding,token FROM devices").toArray();
     if (!devices.length) return;
@@ -664,21 +739,25 @@ export class Profile extends DurableObject {
     // Preserve the encrypted invitation and its original date, even for older profiles.
     this.db.exec("CREATE TABLE IF NOT EXISTS shelf_names (room TEXT PRIMARY KEY, box TEXT NOT NULL)");
     this.db.exec("INSERT OR REPLACE INTO shelf_names SELECT room,? FROM shelf WHERE room=?",box,room);
+    this.listChanged();
   }
 
-  list() {
-    if (this.hasNames()) return this.db.exec(
-      "SELECT shelf.room,entry,added,box AS nameBox FROM shelf LEFT JOIN shelf_names USING(room) ORDER BY added DESC"
-    ).toArray();
-    return this.db.exec("SELECT room,entry,added FROM shelf ORDER BY added DESC").toArray();
+  list(offset = null) {
+    const query = this.hasNames()
+      ? "SELECT shelf.room,entry,added,box AS nameBox FROM shelf LEFT JOIN shelf_names USING(room)"
+      : "SELECT room,entry,added FROM shelf";
+    const ordered = query + " ORDER BY added DESC,shelf.room";
+    return (offset === null ? this.db.exec(ordered) : this.db.exec(ordered + " LIMIT 13 OFFSET ?",offset)).toArray();
   }
 
   store(room,entry) {
     this.db.exec("INSERT OR IGNORE INTO shelf VALUES(?,?,?)",room,entry,Date.now());
+    this.listChanged();
   }
 
   remove(room) {
     if (this.hasNames()) this.db.exec("DELETE FROM shelf_names WHERE room=?",room);
     this.db.exec("DELETE FROM shelf WHERE room=?",room);
+    this.listChanged();
   }
 }

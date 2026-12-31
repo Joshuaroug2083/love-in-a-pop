@@ -71,15 +71,35 @@ def test_storage():
     assert call(owner, "open", {}, **tab)["side"] == "owner"
     call(guest, "sync", {"after": 0}, 401, **tab)
     call(owner, "list", {}, 401, **tab)
+    call(owner, "list", {"activity": True, "watch": token_hex(32)}, 401, **tab)
+    call(owner, "list", {"activity": True, "offset": -1}, 400)
+    call(guest, "list", {"activity": True, "watch": "invalid"}, 400)
     call(owner, "forget", {}, **tab)
     call(owner, "sync", {"after": 0}, 401, **tab)
     print("Reload grant limited to one participant and revoked by Lock")
     text = call(owner, "send", {"kind": "text", "box": token_hex(32), "duration": 0})
     first = call(guest, "send", {"kind": "voice", "box": token_hex(50), "duration": 0})
+    def activity(side):
+        data = call(side, "list", {"activity": True})
+        assert not data["more"] and len(data["chats"]) == 1
+        item = data["chats"][0]
+        assert set(item) <= {"entry","room","added","nameBox","lastAt","unread"}
+        return item
+    ours, theirs = activity(owner), activity(guest)
+    assert ours["unread"] == theirs["unread"] == 1
+    assert ours["lastAt"] == theirs["lastAt"]
     # Older rooms have no video tables. An attachment can be removed by its recipient.
     snapshot = call(owner, "storage", {})
     assert [f["id"] for f in snapshot["files"]] == [first["id"]]
     assert call(owner, "remove-media", {"ids": [first["id"], text["id"]]})["freed"] == 100
+    assert activity(owner)["unread"] == 0
+    assert activity(guest)["unread"] == 1
+    assert activity(owner)["lastAt"] == call(owner,"sync",{"after":0})["posts"][0]["at"]
+    call(guest, "ack", {"items":[[text["id"],1]]})
+    assert activity(guest)["unread"] == 1
+    call(guest, "ack", {"items":[[text["id"],2]]})
+    assert activity(guest)["unread"] == 0
+    print("Summary counts distinguish delivery, reading, own messages and removed media")
     block = call(owner, "video-start", {"size": 1024})
     put(owner, block["uid"], 0, bytes(1024 + 28))
     video = call(owner, "send", {"kind": "video", "uid": block["uid"], "duration": 0, "box": token_hex(64)})

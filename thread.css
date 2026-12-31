@@ -173,7 +173,18 @@ body:has(#thread:not([hidden])) .home-help{display:none}
 #listen svg{width:22px;height:22px;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round;stroke-linecap:round;fill:none}
 #guide .buttons{margin-top:18px}
 #finish{margin-top:10px;text-decoration:underline;text-underline-offset:3px}
-#shelf .chat-row{display:flex;gap:5px;align-items:stretch}
+#shelf .chat-row{display:flex;flex-wrap:wrap;gap:5px;align-items:stretch;min-width:0}
+#shelf .chat-heading{display:flex;align-items:center;gap:9px;width:100%}
+#shelf strong{min-width:0}
+#shelf .unread-count{
+  display:inline-flex;flex:none;align-items:center;justify-content:center;
+  min-width:23px;height:23px;padding:0 7px;border-radius:20px;
+  font-size:14px;line-height:1;font-weight:650;font-variant-numeric:tabular-nums;
+  background:#c41653;color:white;
+}
+#shelf .has-unread{background:#ffdae7}
+#shelf .has-unread strong{color:#8c0d3c}
+#shelf .chat-row input{flex-basis:100%}
 #shelf .chat-row button:first-child{flex:1;min-width:0}
 #shelf .chat-row button:nth-child(2){justify-content:center;font-size:14px;padding:6px}
 @media(max-height:740px){

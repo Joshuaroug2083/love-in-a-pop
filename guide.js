@@ -38,6 +38,7 @@ const Guide = (() => {
     ["Return or end", "Come back later", [
       "Tap Lock when you leave. Sign in to My chats, pick your chat and type the shared code to return.",
       "Look for their name in My chats. If they left their name blank, choose Anonymous. Open an older Private invitation once to refresh its name.",
+      "The chat with the newest message comes first. The pink number beside each name tells you how many messages you haven’t read.",
       "On Android, remember your sign-in to start with your shared code. Either of you can tap Change code under the name. Agree on the new one first.",
       "Need space? Tap Storage. Pick the files, tap Remove selected, then confirm. They disappear for both of you.",
       "End chat closes it for both of you. Chats also close after thirty days without a new message."
@@ -102,7 +103,7 @@ const Guide = (() => {
       // Supplement the original recordings with newer tips.
       if (synth && window.SpeechSynthesisUtterance) {
         if (page === 4) speak([topics[4][2][1]]);
-        if (page === 6) speak([topics[6][2][2]]);
+        if (page === 6) speak([topics[6][2][2],topics[6][2][3]]);
       }
     };
     const unavailable = () => {
