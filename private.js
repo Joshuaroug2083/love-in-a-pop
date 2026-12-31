@@ -93,6 +93,33 @@ const Rooms = (() => {
   let sequence = 0;
   let remembered = false;
   let lastRoom;
+  let lookup = 0;
+  const upgrade = $("#app-upgrade");
+  const remindAt = "love-in-a-pop.upgrade-reminder";
+
+  // APKs through 1.2.0 have no build number on the account bridge. The same
+  // link opens the official install page on 1.0/1.1 and the native check on 1.2.
+  function offerUpgrade() {
+    if (!startOnPhone && !/^#(chat|mine)=/.test(location.hash)) return;
+    try { if (Number(localStorage.getItem(remindAt)) > Date.now()) return; } catch {}
+    const later = () => {
+      try { localStorage.setItem(remindAt,String(Date.now() + 86400000)); } catch {}
+      upgrade.close();
+    };
+    // A native Android update dialog can already have focus on 1.2.0.
+    if (document.hidden || !document.hasFocus()) return;
+    return new Promise(resolve => {
+      $("#upgrade-later").onclick = later;
+      $("#upgrade-now").onclick = later;
+      upgrade.oncancel = later;
+      upgrade.onclose = () => {
+        window.removeEventListener("blur",later);
+        resolve();
+      };
+      upgrade.showModal();
+      window.addEventListener("blur",later,{once:true});
+    });
+  }
   if (phone) {
     document.body.classList.add("phone");
     $("#remember-option").hidden = false;
@@ -120,7 +147,8 @@ const Rooms = (() => {
 
   async function restoreMobile() {
     if (!phone) return;
-    const {profile} = await device("read");
+    const {profile,ok,versionCode} = await device("read");
+    if (ok && versionCode == null) await offerUpgrade();
     if (!profile?.id) return;
     try {
       const {id,nickname,login,bookmarkKey,last} = profile;
@@ -133,6 +161,7 @@ const Rooms = (() => {
   }
 
   async function forgetAccount() {
+    lookup++;
     clearTab();
     account = null;
     remembered = false;
@@ -150,8 +179,8 @@ const Rooms = (() => {
   function startApp() {
     $("#gate-title").textContent = "Love in a Pop";
     $("#gate-account").textContent = account
-      ? "Choose a chat or paste an invitation to continue."
-      : "First time on this phone? Sign in and choose your chat, or paste an invitation.";
+      ? "Enter your shared code or paste a new invitation."
+      : "Enter your code, then sign in. Joining a new chat? Paste your invitation below.";
     $("#switch-account").hidden = !account;
     $("#gate .close").hidden = true;
     $("#app-options").hidden = false;
@@ -159,41 +188,57 @@ const Rooms = (() => {
     unlock.querySelector("button").textContent = "Continue";
     gate.showModal();
     gate.addEventListener("cancel", e => { if (!invite) e.preventDefault(); });
-    if (lastRoom || (account && location.hash === "#app-alert")) resumeLast();
+    if (account) resumeLast();
   }
 
-  async function resumeLast() {
+  async function resumeLast(submitted = false) {
+    const attempt = ++lookup;
     const status = $("#gate-status");
-    status.textContent = "Finding your last chat…";
+    status.textContent = "Finding your chat…";
     const profile = account;
+    $("#switch-account").hidden = false;
+    $("#gate-account").textContent = "Signed in as " + profile.nickname + ". Enter your shared code.";
+    const current = () => attempt === lookup && account === profile && !invite && gate.open && !library.open;
     try {
       const {chats} = await api("list");
+      if (!current()) return;
+      let roomId = lastRoom;
       if (location.hash === "#app-alert") {
         // A tap can beat the background job. Resolve the latest unread chat
         // here so the push payload never needs to identify either person.
         let latest;
         for (let offset=0; offset<chats.length; offset+=12) {
           const page = await api("inbox",{offset},null,profile);
+          if (!current()) return;
           for (const item of page.items) if (!latest || latest.at < item.at) latest = item;
           if (!page.more) break;
         }
-        if (latest) lastRoom = latest.room;
+        if (latest) roomId = latest.room;
       }
-      if (account !== profile || invite || library.open || !gate.open) return;
-      const chat = chats.find(c => c.room === lastRoom);
+      // A fresh sign-in or a removed last chat can leave a single valid bookmark.
+      // Never try the shared code against an arbitrary selection of chats.
+      const chat = chats.find(c => c.room === roomId) || (chats.length === 1 && chats[0]);
       if (chat) {
         const item = JSON.parse(decoder.decode(await read(profile.key,"bookmark",chat.entry)));
-        if (!invite && gate.open && !library.open) {
-          goToChat("#" + item.type + "=" + [chat.room,item.salt,item.secret].join("."),true);
+        if (current()) {
+          goToChat("#" + item.type + "=" + [chat.room,item.salt,item.secret].join("."),true,submitted);
         }
-      } else status.textContent = "Your last chat has ended. Choose another chat or start a new one.";
+      } else if (chats.length) {
+        status.textContent = "Tap Continue to choose the chat for this code.";
+        if (submitted) showLibrary(true,chats);
+      } else {
+        if (submitted) $("#secret").value = "";
+        status.textContent = "No chats yet. Paste your invitation below or create an invite.";
+      }
     } catch (err) {
+      if (!current()) return;
       if (err.status === 401) { await forgetAccount(); return home(); }
       status.textContent = "Couldn’t find your last chat. Check your connection and tap My chats.";
     }
   }
 
   function back() {
+    if (upgrade.open) { $("#upgrade-later").click(); return true; }
     const dialog = Array.from(document.querySelectorAll("dialog[open]")).at(-1);
     if (dialog === gate && !invite) return false;
     if (dialog) {
@@ -302,7 +347,8 @@ const Rooms = (() => {
     return seal(account.key,"bookmark",JSON.stringify({salt,secret,type,title,invitation}));
   }
 
-  function goToChat(hash,reopen = false) {
+  function goToChat(hash,reopen = false,submitted = true) {
+    lookup++;
     const initial = !invite && gate.open ? $("#secret").value.trim() : "";
     if (gate.open) gate.close();
     if (library.open) library.close();
@@ -316,18 +362,23 @@ const Rooms = (() => {
     if (!setup(showNote)) return;
     invite.reopen = reopen;
     handleClick();
-    if (initial && account && gate.open) enter(initial);
+    if (initial && account && gate.open && submitted) {
+      $("#secret").value = "";
+      enter(initial);
+    }
   }
 
   let showNote;
-  async function showLibrary() {
-    if (!account) return requireAccount(showLibrary);
+  async function showLibrary(choosing = false, available = null) {
+    lookup++;
+    if (!account) return requireAccount(() => showLibrary());
     if (!library.open) library.showModal();
-    $("#profile-name").textContent = "Signed in as " + account.nickname;
+    $("#library-title").textContent = choosing ? "Choose a chat" : "My chats";
+    $("#profile-name").textContent = choosing ? "Tap the chat that goes with your code." : "Signed in as " + account.nickname;
     const shelf = $("#shelf");
     shelf.textContent = "Loading…";
     try {
-      const {chats} = await api("list");
+      const chats = available || (await api("list")).chats;
       $("#remove-profile").hidden = !!chats.length;
       shelf.textContent = chats.length ? "" : "Your chats will appear here after you create or accept an invitation.";
       for (const chat of chats) {
@@ -662,13 +713,11 @@ const Rooms = (() => {
   unlock.onsubmit = e => {
     e.preventDefault();
     const code = $("#secret").value.trim();
-    if (!invite) {
-      if (code) sound.prime();
-      return showLibrary();
-    }
+    if (!code) { $("#gate-status").textContent = "Please enter your shared code."; return; }
+    sound.prime();
+    if (!invite) return requireAccount(() => resumeLast(true));
     $("#secret").value = "";
-    if (code) { sound.prime(); enter(code); }
-    else $("#gate-status").textContent = "Please enter your shared code.";
+    enter(code);
   };
 
   const changeDialog = $("#code-dialog");

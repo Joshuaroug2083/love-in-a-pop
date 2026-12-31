@@ -340,6 +340,12 @@ body:has(#thread:not([hidden])) .home-help{display:none}
 body:not(.phone) .phone-note{display:none}
 
 .app-updates{display:none}
+#app-upgrade .sheet{text-align:center;padding-bottom:16px}
+#app-upgrade h2{font-size:clamp(25px,7.6vw,33px);color:#b01c51;margin-bottom:10px}
+#upgrade-now{width:100%;text-decoration:none;background:linear-gradient(#d1225a,#bd1049)}
+#upgrade-now:hover{background:#b01c51}
+#upgrade-later{display:block;margin:8px auto 0;min-height:48px;color:#991640;text-decoration:underline;text-underline-offset:3px}
+.gate-actions button,.phone .gate-actions .app-updates{min-height:48px;line-height:48px}
 .phone .app-updates{display:block;text-align:center;min-height:44px;line-height:44px;color:#a11648;text-underline-offset:3px;font-size:15px;padding:0 6px}
 .phone .gate-actions{gap:0 4px}
 @media(max-width:390px){

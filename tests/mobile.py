@@ -110,7 +110,7 @@ def native(p):
         if (op==='clear') localStorage.removeItem('mock');
         if (op==='save') localStorage.mock=JSON.stringify(fields);
         if (op==='last') localStorage.mock=JSON.stringify({...JSON.parse(localStorage.mock),last:fields.room});
-        queueMicrotask(()=>LoveDevice.onmessage({data:JSON.stringify({seq,ok:true,profile:JSON.parse(localStorage.mock||'{}')})}));
+        queueMicrotask(()=>LoveDevice.onmessage({data:JSON.stringify({seq,ok:true,versionCode:4,profile:JSON.parse(localStorage.mock||'{}')})}));
     }}""")
 
 with sync_playwright() as engine:
@@ -213,6 +213,8 @@ with sync_playwright() as engine:
         saved=g.evaluate("JSON.parse(localStorage.mock)")
         assert set(saved)=={'id','nickname','login','bookmarkKey','last'}
         assert all(value not in str(saved) for value in [password,phrase,url])
+        # A remembered account from an earlier installation may have no last room.
+        g.evaluate("()=>{const m=JSON.parse(localStorage.mock);delete m.last;localStorage.mock=JSON.stringify(m)}")
         with g.expect_navigation():
             clicked(g,'#lock')
         expect(g.locator('#app-options')).to_be_hidden()
@@ -221,7 +223,51 @@ with sync_playwright() as engine:
         waitFor(g,'#secret')
         expect(g.locator('#gate-status')).to_be_empty()
         snap(g,'app-return')
+        expect(g.locator('#library-dialog')).to_be_hidden()
+        g.fill('#secret','wrong-shared-phrase')
+        clicked(g,'#unlock button')
+        expect(g.locator('#gate-status')).to_contain_text('didn’t')
+        expect(g.locator('#thread')).to_be_hidden()
         open_code(g,phrase)
+        expect(g.locator('#secret')).to_be_empty()
+        assert g.evaluate("JSON.parse(localStorage.mock).last")==saved['last']
+        # Asking to see the full list must still work with a single chat.
+        with g.expect_navigation():
+            clicked(g,'#lock')
+        waitFor(g,'#secret')
+        clicked(g,'#choose-chat')
+        waitFor(g,'#shelf button')
+        expect(g.locator('#shelf strong')).to_have_text('Private invitation')
+        clicked(g,'#shelf button')
+        open_code(g,phrase)
+        # Simulate two bookmarks with a stale last-room selection. Only the
+        # explicitly selected, real room should receive a request to unlock.
+        g.evaluate("()=>{const m=JSON.parse(localStorage.mock);m.last='0'.repeat(64);localStorage.mock=JSON.stringify(m)}")
+        def two_rows(route):
+            response=route.fetch()
+            items=response.json()['chats']
+            assert len(items)==1
+            other={**items[0],'room':'1'*64}
+            route.fulfill(response=response,json={'chats':[other,items[0]]})
+        g.route('**/api/list',two_rows)
+        requested=[]
+        def log_key(request):
+            if request.url.endswith('/key'): requested.append(request.url.split('/')[-2])
+        g.on('request',log_key)
+        with g.expect_navigation():
+            clicked(g,'#lock')
+        expect(g.locator('#gate-status')).to_contain_text('choose the chat')
+        g.fill('#secret',phrase)
+        clicked(g,'#unlock button')
+        expect(g.locator('#library-title')).to_have_text('Choose a chat')
+        expect(g.locator('#shelf strong')).to_have_count(2)
+        assert not requested
+        g.locator('#shelf button').nth(1).click()
+        waitFor(g,'#thread')
+        assert requested==[saved['last']]
+        g.unroute('**/api/list',two_rows)
+        g.remove_listener('request',log_key)
+        print('Multiple chats required selection and only the chosen chat received an unlock',flush=True)
         print('Android account restore and web tab re-entry passed',flush=True)
         rotate(a,g,phrase,second)
         rotate(g,a,second,third)
@@ -238,9 +284,9 @@ with sync_playwright() as engine:
         skip(g)
         g.uncheck('#remember')
         login(g,"b",False)
-        waitFor(g,'#shelf button')
-        clicked(g,'#shelf button')
         waitFor(g,'#thread')
+        expect(g.locator('#library-dialog')).to_be_hidden()
+        expect(g.locator('#secret')).to_be_empty()
         assert g.evaluate('!localStorage.mock')
         print('Sign out, optional remember and code-first login passed',flush=True)
         clicked(a,'#end')

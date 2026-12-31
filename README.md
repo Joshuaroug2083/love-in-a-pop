@@ -22,6 +22,10 @@ Allow notifications for private alerts without message previews. With a remember
 
 Starting with version 1.2, the Android app checks for a newer signed release when it starts. Tap **Update** to download it in the app, then confirm the installation in Android. **Later** snoozes that version for one day. **App updates** on the shared code screen and in **My chats** checks at any time. Users of 1.0 and 1.1 install the updater once from the landing page. Keep the current installation to retain the remembered sign-in.
 
+Builds through 1.2.0 share the same unversioned Android bridge. The hosted app offers **Update now** on launch and remembers a dismissal for 24 hours. The link opens the official download page on 1.0 and 1.1 and the native check on 1.2.0. Starting in 1.2.1 the bridge reports the build number and only the native updater prompts. Ordinary web visitors do not see the Android reminder.
+
+The Android code screen uses the chat selected by a notification, the last available chat or the account’s only chat. If several chats are possible, choose one explicitly. Only that chat checks the shared code. **My chats** always opens the list.
+
 ## Use a chat
 
 Sign in through **My chats** to return. The person who created the thread can copy the invite again. Each participant needs the shared code to unlock the thread. There is no email, password reset or code recovery. Choose **Change code** under the other person’s name to change the phrase for both participants. Agree on it outside the chat first. The app checks the old code and asks for the replacement twice. Both people need the new code to reopen the conversation. Either participant can choose **End chat** and confirm to remove it from both accounts. An account with no chats can be deleted from **My chats**.

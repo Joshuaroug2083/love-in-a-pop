@@ -123,6 +123,8 @@ final class AccountVault {
             boolean ok;
             switch (input.getString("op")) {
                 case "read":
+                    // The bundled updater takes over on version-aware clients, even before sign-in.
+                    result.put("versionCode", BuildConfig.VERSION_CODE);
                     JSONObject visible = account();
                     visible.remove("binding");
                     visible.remove("pushToken");

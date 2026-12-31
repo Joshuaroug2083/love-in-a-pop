@@ -14,8 +14,8 @@ android {
         applicationId 'com.loveinapop.app'
         minSdk 26
         targetSdk 36
-        versionCode 3
-        versionName '1.2.0'
+        versionCode 4
+        versionName '1.2.1'
         resValue 'string', 'google_app_id', client.client_info.mobilesdk_app_id
         resValue 'string', 'gcm_defaultSenderId', firebase.project_info.project_number
         resValue 'string', 'project_id', firebase.project_info.project_id
@@ -26,7 +26,7 @@ android {
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
         }
     }
-    buildFeatures { resValues true }
+    buildFeatures { resValues true; buildConfig true }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
