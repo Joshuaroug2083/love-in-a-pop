@@ -1,17 +1,37 @@
 # Love in a Pop 💌
 
-[Make a love note](https://joshuaroug2083.github.io/love-in-a-pop/#create) · [Open the original letter](https://joshuaroug2083.github.io/love-in-a-pop/)
+[Create a letter](https://joshuaroug2083.github.io/love-in-a-pop/#create) · [My chats](https://love-in-a-pop.joshuaredeem.workers.dev/#chats)
 
-Enter a name and a message, then choose **Create link**. Preview the surprise, copy the link or use your device’s share menu if available. Editing a note makes a new link. Previously shared links keep their original contents.
+Tap **Make your own** to pick a letter type. **Help** opens a seven-part guide. Tap **Listen** to hear the current topic. Four topics have recorded narration, and the other three use browser read-aloud where available. The instructions never include your password, messages or invite links.
 
-Tap the envelope or **Click me** to reveal the letter. **Again!** sends another shower of hearts. The page supports keyboard navigation and respects reduced motion preferences.
+## Choose how to send
 
-## Privacy
+- **Letter** makes a reusable link. Add your name or leave it blank. Anyone with the link can read the note. Ordinary notes are encoded in the URL fragment and have no revocation or expiry. Old links still work.
+- **Open once** creates an encrypted letter. The first person to tap the open button gets one reading. Closing or reloading the page loses that view. A sender preview does not consume the link. Unopened letters expire in 30 days.
+- **Chat** creates an invitation for one other account. Set a shared code of at least eight characters. Make your own account with a separate password of at least ten characters. You can also make the opening letter viewable just once.
 
-The browser encodes the name and message in the part of the link after the `#`. That part stays out of requests to the web host. Anyone with the complete link can read or change the message. Links have no expiry or revocation. Avoid including confidential information.
+Choose **Copy link**, paste into a private conversation and send. Communicate the code separately. Never share your account password. A link opens the account screen. The first other account with both the right code and the invitation can claim it. The app does not verify a legal identity. After the invitation is claimed, only those two accounts can participate.
 
-## Run locally
+## Use a chat
 
-Serve this directory with any static web server. The site uses HTML, SVG, CSS and JavaScript with locally hosted fonts. GitHub Pages publishes the root of `main`.
+Sign in through **My chats** to return. The person who created the thread can copy the invite again. Each participant needs the shared code to unlock the thread. There is no email, password reset or code recovery. Sign out with **Lock**. Either participant can choose **End chat** and confirm to remove it from both accounts. An account with no chats can be deleted from **My chats**.
+
+Send text, photos or voice notes up to 60 seconds. The browser reduces photos to JPEG. Voice formats depend on browser support. A room holds up to 1,500 messages and 16 MiB of encrypted message data. A thread expires after 30 days without a new message.
+
+Choose **View once** before sending to hide the sender label and start a 5, 10, 30 or 60 second timer when the recipient opens it. In a two-person chat the other person can still infer who sent it. The server removes a single-use payload on its first successful claim. A lost connection at that moment can lose the message. The timer controls the display in this app. It cannot prevent copying, recording, screenshots or a modified client.
+
+## How it works
+
+GitHub Pages hosts the regular card. Account, chat and single-use flows use a dedicated Cloudflare Worker origin. The browser uses Web Crypto for AES-GCM encryption and PBKDF2 key derivation. It sends authentication proofs, encrypted bookmarks and encrypted message content to the Worker. The service can observe metadata such as session activity, room membership, message types, time, and size. There is no public contact directory. This project has not undergone an independent security review.
+
+Each room and account uses a SQLite-backed Durable Object. Expiry and deletion remove app access. Hosting providers may retain infrastructure logs or backups. The app uses rate limits and the platform's quotas still apply.
+
+## Local development
+
+Use Node.js 22.19 or newer and a compatible Wrangler 4 installation. From the project root, run `node build.mjs`, then `wrangler dev --local --port 8799`. Open [the local editor](http://127.0.0.1:8799/#create). Rebuild after changing browser files.
+
+Run `python tests/letter.py`, `python tests/guide.py` and `python tests/chat.py` with Playwright and Chromium installed. Add `sender` to the chat test to exercise ending a thread as its creator. Tests use local storage and simulated microphone audio.
+
+For this deployment, `node build.mjs` and `wrangler deploy` publish the Worker. GitHub Pages publishes the root of `main`. For a fork, configure your own Worker name, rate-limit namespaces, and URLs in the frontend before deploying.
 
 The Fredoka and Pacifico fonts are distributed under the SIL Open Font License. See the [Fredoka](fonts/fredoka-LICENSE.txt) and [Pacifico](fonts/pacifico-LICENSE.txt) licenses.

@@ -158,7 +158,8 @@ function celebrate() {
     button.querySelector(".label").textContent = "Again!";
     button.setAttribute("aria-label", "Again! Replay the celebration");
     document.querySelector("#title").textContent = "I love you!";
-    document.querySelector("#announcement").textContent = "I love you! " + letter.querySelector(".greeting").textContent;
+    document.querySelector("#announcement").textContent = "I love you! " + letter.querySelector(".greeting").textContent +
+      (letter.querySelector(".signature").hidden ? "" : " " + letter.querySelector(".signature").textContent);
   }
   if (reduceMotion.matches) return;
 
@@ -191,4 +192,3 @@ resize();
 window.addEventListener("resize", resize);
 window.addEventListener("pagehide", stopConfetti);
 reduceMotion.addEventListener("change", stopConfetti);
-button.addEventListener("click", celebrate);

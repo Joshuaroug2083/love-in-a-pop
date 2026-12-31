@@ -1,0 +1,180 @@
+"use strict";
+
+// The read-aloud button only reads these instructions. It never takes words
+// from a message, password, invitation or other user input.
+const Guide = (() => {
+  const topics = [
+    ["Make a letter", "Write a little note", [
+      "Tap Make your own. Choose Letter if they can read it again, or Open once for a single look.",
+      "Type their name and your message. Leave your name blank for a surprise.",
+      "Tap Create link. Preview letter lets you see it without using their turn."
+    ]],
+    ["Share a link", "Send the link", [
+      "Tap Copy link. This saves the link so you can paste it. Nothing has been sent yet.",
+      "Open WhatsApp or Messages. Pick the right person. Hold the typing box, tap Paste, then Send.",
+      "For a chat, tell them the shared code separately. Always keep your account password to yourself."
+    ]],
+    ["Start a chat", "Invite one person", [
+      "Choose Chat. Make up a secret phrase together, at least eight characters long.",
+      "Tap Create link. Sign in, or tap Create account. Pick a username and a private password you can remember.",
+      "Send them the link. Only one other account can join. You can return through My chats."
+    ]],
+    ["Join a chat", "Got an invite?", [
+      "Open the link from your friend. You’ll need your own account and the code you both agreed on.",
+      "Create your account, or tap Sign in if you have one. Keep your password to yourself.",
+      "Type the shared code you agreed on. Read your letter and tap Open chat."
+    ]],
+    ["Photos & voice", "Talk together", [
+      "Type a message and tap the pink arrow to send it. Tap the picture to pick a photo.",
+      "Tap the microphone to record for up to a minute. Tap the square to stop.",
+      "Listen before you send. Tap the arrow to share it, or Discard to try again."
+    ]],
+    ["View once", "Make it disappear", [
+      "Above the typing box, tap Keep in chat. Pick View once and choose how many seconds.",
+      "Send your message. Their timer starts when they open it. It then disappears for both of you.",
+      "Your name stays hidden, but there are only two of you. They could still guess or take a screenshot."
+    ]],
+    ["Return or end", "Come back later", [
+      "Tap Lock when you leave. Sign in to My chats, pick your chat and type the shared code to return.",
+      "Lost the invite? The person who started the chat can tap Copy invite in My chats.",
+      "End chat closes it for both of you. Chats also close after thirty days without a new message."
+    ]]
+  ];
+  const dialog = document.querySelector("#guide");
+  const pick = dialog.querySelector("#topic");
+  const steps = dialog.querySelector("#steps");
+  const listen = dialog.querySelector("#listen");
+  const voiceError = dialog.querySelector("#voice-error");
+  const next = dialog.querySelector("#forward");
+  const prev = dialog.querySelector("#previous");
+  const finish = dialog.querySelector("#finish");
+  const key = "love-in-a-pop.guide.v1";
+  const synth = window.speechSynthesis;
+  let page = 0;
+  let memory = false;
+  let current = null;
+  let playing = null;
+
+  function seen() {
+    try { return memory || localStorage.getItem(key) === "yes"; }
+    catch { return memory; }
+  }
+  function mark() {
+    memory = true;
+    try { localStorage.setItem(key,"yes"); } catch { /* Private browsing */ }
+  }
+
+  function stopSpeaking() {
+    const running = current;
+    current = null;
+    if (running) synth.cancel();
+    if (playing) {
+      playing.pause();
+      playing.onended = playing.onerror = null;
+      playing.removeAttribute("src");
+      playing.load();
+      playing = null;
+    }
+    listen.setAttribute("aria-pressed","false");
+    listen.querySelector("span").textContent = "Listen";
+  }
+
+  function narrate() {
+    voiceError.textContent = "";
+    if (![0,2,4,6].includes(page)) return speak();
+    const clip = new Audio("narration/" + (page + 1) + ".mp3");
+    playing = clip;
+    listen.setAttribute("aria-pressed","true");
+    listen.querySelector("span").textContent = "Stop voice";
+    clip.onended = () => { if (playing === clip) stopSpeaking(); };
+    const unavailable = () => {
+      if (playing !== clip) return;
+      stopSpeaking();
+      speak();
+    };
+    clip.onerror = unavailable;
+    clip.play().catch(unavailable);
+  }
+
+  // Retain the local read-aloud option if a recording cannot load.
+  function speak() {
+    voiceError.textContent = "";
+    const unavailable = "There’s no voice available here. You can still read each step above.";
+    if (!synth || !window.SpeechSynthesisUtterance) {
+      voiceError.textContent = unavailable;
+      return;
+    }
+    const [,heading,lines] = topics[page];
+    const voices = synth.getVoices().filter(v => /^en[-_]/i.test(v.lang));
+    const voice = voices.find(v => v.localService && v.default) || voices.find(v => v.localService) || voices[0];
+    const queue = [heading + ".", ...lines];
+    function readLine() {
+      if (!dialog.open || !queue.length) return stopSpeaking();
+      const utterance = new SpeechSynthesisUtterance(queue.shift());
+      current = utterance;
+      utterance.rate = .93;
+      utterance.lang = voice?.lang || "en-US";
+      if (voice) utterance.voice = voice;
+      utterance.onend = () => {
+        if (utterance !== current) return;
+        current = null;
+        readLine();
+      };
+      utterance.onerror = () => {
+        if (current !== utterance) return;
+        stopSpeaking();
+        voiceError.textContent = unavailable;
+      };
+      synth.speak(utterance);
+    }
+    listen.setAttribute("aria-pressed","true");
+    listen.querySelector("span").textContent = "Stop voice";
+    readLine();
+  }
+
+  function show(index) {
+    const keepReading = !!(current || playing);
+    stopSpeaking();
+    voiceError.textContent = "";
+    page = index;
+    pick.selectedIndex = page;
+    const [,heading,lines] = topics[page];
+    dialog.querySelector("h2").textContent = heading;
+    steps.replaceChildren(...lines.map(text => {
+      const item = document.createElement("li");
+      item.textContent = text;
+      return item;
+    }));
+    prev.disabled = page === 0;
+    next.textContent = page === topics.length - 1 ? "Done" : "Next";
+    finish.textContent = "Close guide";
+    dialog.scrollTop = 0;
+    if (keepReading) narrate();
+  }
+
+  topics.forEach(([label],i) => pick.add(new Option((i+1) + ". " + label,String(i))));
+  pick.onchange = () => show(pick.selectedIndex);
+  next.onclick = () => page === topics.length - 1 ? dialog.close() : show(page + 1);
+  prev.onclick = () => show(page - 1);
+  listen.onclick = () => (current || playing) ? stopSpeaking() : narrate();
+  finish.onclick = dialog.querySelector("#skip").onclick = () => dialog.close();
+  dialog.addEventListener("close",stopSpeaking);
+  window.addEventListener("pagehide",stopSpeaking);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) stopSpeaking(); });
+
+  function open(index) {
+    if (dialog.open) return;
+    mark();
+    show(index);
+    dialog.showModal();
+    pick.focus({preventScroll:true});
+  }
+  for (const button of document.querySelectorAll("[data-guide]")) {
+    button.addEventListener("click",() => {
+      const sharing = button.closest("#composer") && !document.querySelector("#ready").hidden;
+      const timed = button.closest("#thread") && document.querySelector("#lifetime").value !== "0";
+      open(sharing ? 1 : timed ? 5 : Number(button.dataset.guide));
+    });
+  }
+  return {seen,mark,welcome(index) { if (!seen()) open(index); }};
+})();

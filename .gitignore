@@ -1,0 +1,7 @@
+.wrangler/
+.web/
+node_modules/
+.env*
+.dev.vars*
+tests/screenshots/
+__pycache__/

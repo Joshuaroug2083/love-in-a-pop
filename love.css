@@ -296,3 +296,12 @@ form .primary{width:100%;margin-top:21px}
   .options{gap:1em}
   .options a,.options button{font-size:15px}
 }
+
+.names{display:grid;grid-template-columns:1fr 1.24fr;gap:12px}
+.names label{min-width:0}
+.names input{font-weight:500}
+.names small{font-size:13px;font-weight:500;color:#8a4862}
+.signature{margin:.55em 9% .15em;font:400 clamp(19px,calc(var(--unit)*.05),27px)/1.6 Pacifico,cursive;color:#d51f54;overflow-wrap:anywhere}
+@media(max-width:380px){
+  .names{grid-template-columns:1fr;gap:12px}
+}
