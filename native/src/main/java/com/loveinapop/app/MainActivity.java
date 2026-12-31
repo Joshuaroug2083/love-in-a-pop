@@ -79,6 +79,7 @@ public final class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         updates.resume();
+        io.execute(() -> PushService.activate(this,vault));
     }
 
     @Override protected void onPause() {
@@ -113,20 +114,44 @@ public final class MainActivity extends Activity {
                         try {
                             if ("clear".equals(new org.json.JSONObject(data).optString("op"))) previous = vault.account();
                         } catch (Exception ignored) { }
-                        String response = vault.handle(data);
+                        String result = vault.handle(data);
+                        try {
+                            org.json.JSONObject info = new org.json.JSONObject(result);
+                            if ("alerts".equals(new org.json.JSONObject(data).optString("op"))) {
+                                org.json.JSONObject profile = vault.account();
+                                android.app.NotificationManager manager = getSystemService(android.app.NotificationManager.class);
+                                android.app.NotificationChannel channel = manager.getNotificationChannel("private-chat");
+                                boolean enabled = manager.areNotificationsEnabled() &&
+                                        (channel == null || channel.getImportance() != android.app.NotificationManager.IMPORTANCE_NONE);
+                                if (profile.has("login") && enabled) {
+                                    vault.registered(profile.getString("binding"),null);
+                                    InboxJob.checkSoon(this,true);
+                                }
+                                info.put("seq",new org.json.JSONObject(data).getInt("seq")).put("ok",true)
+                                        .put("enabled",enabled).put("remembered",profile.has("login"));
+                                result = info.toString();
+                            }
+                        } catch (Exception ignored) { }
+                        final String response = result;
                         String op = "";
                         try {
                             if (new org.json.JSONObject(response).optBoolean("ok"))
                                 op = new org.json.JSONObject(data).optString("op");
                         } catch (Exception ignored) { }
                         boolean requestAlerts = "save".equals(op);
+                        boolean manageAlerts = "alerts".equals(op);
                         if ("clear".equals(op)) InboxJob.cancel(this);
                         if (requestAlerts || "last".equals(op)) InboxJob.schedule(this);
-                        if (requestAlerts || "read".equals(op)) PushService.activate(this,vault);
+                        if (requestAlerts || manageAlerts || "read".equals(op)) PushService.activate(this,vault);
                         if ("last".equals(op)) getSystemService(android.app.NotificationManager.class).cancel(InboxJob.ID);
                         runOnUiThread(() -> {
                             if (web == view && trusted(Uri.parse(String.valueOf(view.getUrl())))) {
                                 reply.postMessage(response);
+                                if (manageAlerts) {
+                                    Intent options = new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                        .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,getPackageName());
+                                    try { startActivity(options); } catch (android.content.ActivityNotFoundException ignored) { }
+                                }
                                 if (requestAlerts && Build.VERSION.SDK_INT >= 33 &&
                                         checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                                     askingForAlerts = true;

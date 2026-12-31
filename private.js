@@ -93,6 +93,8 @@ const Rooms = (() => {
   const requests = new Map();
   let sequence = 0;
   let remembered = false;
+  let restoreIssue = false;
+  let androidVersion = 0;
   let lastRoom;
   let lookup = 0;
   const upgrade = $("#app-upgrade");
@@ -156,7 +158,7 @@ const Rooms = (() => {
     };
   }
 
-  function device(op, fields = {}) {
+  function device(op, fields = {}, limit = op === "read" ? 10000 : 5000) {
     if (!phone) return Promise.resolve({});
     return new Promise(resolve => {
       const seq = ++sequence;
@@ -166,7 +168,7 @@ const Rooms = (() => {
         resolve(value);
       };
       // Cold Android WebViews can take longer to deliver the first account reply.
-      const timeout = setTimeout(() => finish({}),op === "read" ? 10000 : 5000);
+      const timeout = setTimeout(() => finish({}),limit);
       requests.set(seq,finish);
       try { phone.postMessage(JSON.stringify({op,seq,...fields})); }
       catch { finish({}); }
@@ -175,7 +177,13 @@ const Rooms = (() => {
 
   async function restoreMobile() {
     if (!phone) return;
-    const {profile,versionCode} = await device("read");
+    let response = await device("read");
+    if (response.ok !== true && !response.profile) {
+      response = await device("read",{},1800);
+      restoreIssue = response.ok !== true && !response.profile;
+    }
+    const {profile,versionCode} = response;
+    if (!desktop) androidVersion = versionCode || 0;
     // Older bridges can also time out on a cold start. A successful version
     // signal survives delays on later launches. This flag holds no user data.
     let nativeUpdates = Number.isInteger(versionCode) || /\bLoveInAPop\/\d+\b/.test(navigator.userAgent);
@@ -190,11 +198,11 @@ const Rooms = (() => {
     try {
       const {id,nickname,login,bookmarkKey,last} = profile;
       const key = await crypto.subtle.importKey("raw",decode(bookmarkKey),"AES-GCM",false,["encrypt","decrypt"]);
-      account = {id,nickname,login,key};
+      account = {id,nickname,login,key,nameSeed:await nameSeed(decode(bookmarkKey))};
       lastRoom = location.hash === "#app-alert" && profile.inboxRoom || last;
       remembered = true;
       $("#lock").title = "Lock this chat";
-    } catch { await device("clear"); }
+    } catch { restoreIssue = true; }
   }
 
   async function forgetAccount() {
@@ -226,6 +234,7 @@ const Rooms = (() => {
     $("#choose-chat").hidden = false;
     unlock.querySelector("button").textContent = "Continue";
     gate.showModal();
+    if (restoreIssue) $("#gate-status").textContent = "Couldn’t load your saved sign-in. Reopen the app to retry or sign in from My chats.";
     if (desktop) $("#secret").focus();
     gate.addEventListener("cancel", e => { if (!invite) e.preventDefault(); });
     if (account) resumeLast();
@@ -261,7 +270,7 @@ const Rooms = (() => {
       if (chat) {
         const item = await readBookmark(profile,chat);
         if (current()) {
-          goToChat("#" + item.type + "=" + [chat.room,item.salt,item.secret].join("."),true,submitted,item.peer);
+          goToChat("#" + item.type + "=" + [chat.room,item.salt,item.secret].join("."),true,submitted,item.originalPeer);
         }
       } else if (chats.length) {
         status.textContent = "Tap Continue to choose the chat for this code.";
@@ -272,7 +281,11 @@ const Rooms = (() => {
       }
     } catch (err) {
       if (!current()) return;
-      if (err.status === 401) { await forgetAccount(); return home(); }
+      if (err.status === 401) {
+        // A failed session check must not erase this device's saved account.
+        status.textContent = "Couldn’t verify your account. Tap Continue to retry, or switch accounts to sign in again.";
+        return;
+      }
       status.textContent = "Couldn’t find your last chat. Check your connection and tap My chats.";
     }
   }
@@ -362,6 +375,7 @@ const Rooms = (() => {
       const id = await hash("love-profile-v1/" + nickname);
       const derived = await keys(id,password);
       const profile = {id,nickname,key:derived.key,login:await derived.proof(id),check:await hash(password.trim())};
+      profile.nameSeed = await nameSeed(derived.material.slice(0,32));
       await api(signup ? "register" : "login",{},null,profile);
       if (!accountDialog.open) return;
       clearTab();
@@ -387,6 +401,22 @@ const Rooms = (() => {
     return seal(account.key,"bookmark",JSON.stringify({salt,secret,type,title,invitation}));
   }
 
+  // Display names are readable from the encrypted bookmarks before opening
+  // the chat. Nicknames use a separate key scoped to one account and room.
+  const nameSeed = raw => crypto.subtle.importKey("raw",raw,"HKDF",false,["deriveBits"]).catch(()=>null);
+  const nameBytes = (seed,id,purpose) => crypto.subtle.deriveBits({
+    name:"HKDF",hash:"SHA-256",salt:encoder.encode(id),info:encoder.encode("love-label-v1/" + purpose)
+  },seed,256);
+  const nameKey = raw => crypto.subtle.importKey("raw",raw,"AES-GCM",false,["encrypt","decrypt"]);
+  async function sharedNameKey(salt,id) {
+    return nameKey(await nameBytes(await nameSeed(decode(salt)),id,"display"));
+  }
+  async function readName(key,label,box,fallback) {
+    if (!box || !key) return fallback;
+    try { return decoder.decode(await read(key,label,box)).trim().slice(0,32); }
+    catch { return fallback; }
+  }
+
   async function readBookmark(profile,chat) {
     const item = JSON.parse(decoder.decode(await read(profile.key,"bookmark",chat.entry)));
     if (item.type === "mine" && item.title?.startsWith("For ")) {
@@ -395,6 +425,15 @@ const Rooms = (() => {
       try {
         item.peer = decoder.decode(await read(profile.key,"shelf-name/" + chat.room,chat.nameBox)).trim().slice(0,32);
       } catch { /* A missing or unreadable label is repaired on the next unlock. */ }
+    }
+    item.originalPeer = item.peer;
+    if (profile.nameSeed && chat.labels?.other) {
+      const key = await sharedNameKey(item.salt,chat.room);
+      item.peer = await readName(key,"display/" + (item.type === "mine" ? "guest" : "owner"),chat.labels.other,"") || "Anonymous";
+    }
+    if (profile.nameSeed && chat.labels?.nick) {
+      const key = await nameKey(await nameBytes(profile.nameSeed,chat.room,"private"));
+      item.peer = await readName(key,"nickname",chat.labels.nick,"") || item.peer;
     }
     return item;
   }
@@ -440,7 +479,7 @@ const Rooms = (() => {
     const date = document.createElement("small");
     heading.append(name,badge);
     line.append(heading,date);
-    line.onclick = () => goToChat("#" + item.type + "=" + [chat.room,item.salt,item.secret].join("."),!!phone,true,item.peer);
+    line.onclick = () => goToChat("#" + item.type + "=" + [chat.room,item.salt,item.secret].join("."),!!phone,true,item.originalPeer);
     row.append(line);
     if (item.invitation) {
       const shareAgain = document.createElement("button");
@@ -477,7 +516,7 @@ const Rooms = (() => {
       date.textContent = time.toLocaleString([], {month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}) + "  ·  " + chat.room.slice(-5);
       date.title = (lastAt ? "Last message · " : "Invitation · ") + time.toLocaleString();
     }
-    return {row,update,entry:chat.entry,nameBox:chat.nameBox};
+    return {row,update,entry:chat.entry,nameBox:chat.nameBox,labels:chat.labels};
   }
 
   function showLibrary(choosing = false, available = null) {
@@ -500,7 +539,8 @@ const Rooms = (() => {
       let total = 0;
       for (const chat of chats) {
         let view = rows.get(chat.room);
-        if (!view || view.entry !== chat.entry || view.nameBox !== chat.nameBox) {
+        if (!view || view.entry !== chat.entry || view.nameBox !== chat.nameBox ||
+            view.labels?.other !== chat.labels?.other || view.labels?.nick !== chat.labels?.nick) {
           let item;
           try { item = await readBookmark(profile,chat); }
           catch { continue; }
@@ -561,15 +601,18 @@ const Rooms = (() => {
     if (!window.confirm("Permanently delete this empty account? You won’t be able to undo this.")) return;
     try {
       await api("remove-profile");
-      $("#logout").click();
+      await leaveAccount();
     } catch {
       $("#profile-error").textContent = "End all chats before deleting this account. Refresh and try again.";
     }
   };
-  $("#logout").onclick = async () => {
+  async function leaveAccount() {
     await forgetAccount();
     if (phone) return home();
     location.replace(location.pathname + "?signedout");
+  }
+  $("#logout").onclick = () => {
+    if (!remembered || window.confirm("Sign out on this device? You’ll need your username and password next time.")) leaveAccount();
   };
   $("#library-dialog .close").onclick = () => library.close();
   $("#library").onclick = e => {
@@ -722,6 +765,7 @@ const Rooms = (() => {
     const fallback = owner ? "Recipient" : "Anonymous";
     try {
       const labels = names ? JSON.parse(decoder.decode(await read(room.key,"chat-names",names))) : note;
+      room.originalSelf = (owner ? labels?.from : labels?.name)?.trim().slice(0,32) || "";
       if (!owner && labels) {
         const sender = (typeof labels.from === "string" && labels.from.trim().slice(0,32)) || "Anonymous";
         if (!room.tab && profile && account === profile && sender !== savedName) {
@@ -767,14 +811,28 @@ const Rooms = (() => {
       room.notified = data.lastId ?? 0;
       room.once = data.once;
       const note = data.intro ? JSON.parse(decoder.decode(await read(k.key,"letter",data.intro))) : null;
-      if (data.chat) room.peerName = await peerName(room,data.names,note,context.savedName,profile);
-      const alias = secret && data.chat && !data.names && data.once ? await seal(k.key,"peer-name",room.peerName) : null;
+      let nicknameBox;
+      if (data.chat) {
+        room.originalPeer = await peerName(room,data.names,note,context.savedName,profile);
+        room.displayKey = await sharedNameKey(context.salt,room.id).catch(()=>null);
+        if (profile?.nameSeed) {
+          const raw = await nameBytes(profile.nameSeed,room.id,"private");
+          room.nickKey = await nameKey(raw);
+          // A browser reload can reopen only this room, and only after unlock.
+          if (secret) nicknameBox = await seal(k.key,"nickname-key/" + room.id,new Uint8Array(raw));
+        } else if (context.tab?.nicknameBox) {
+          try { room.nickKey = await nameKey(await read(k.key,"nickname-key/" + room.id,context.tab.nicknameBox)); }
+          catch { /* Old grants still open the conversation. */ }
+        }
+        await applyNames(room,data.labels);
+      }
+      const alias = secret && data.chat && !data.names && data.once ? await seal(k.key,"peer-name",room.originalPeer) : null;
       if (!once && (!gate.open || invite !== context)) return;
       $("#secret").value = "";
       if (gate.open) gate.close();
       stopConfetti();
       if (secret && data.resumeUntil) {
-        room.saved = {id:room.id,type:context.type,user:account.id,nickname:account.nickname,secret,alias,until:data.resumeUntil};
+        room.saved = {id:room.id,type:context.type,user:account.id,nickname:account.nickname,secret,alias,nicknameBox,until:data.resumeUntil};
         saveTab(room.saved);
       }
       active = room;
@@ -822,8 +880,8 @@ const Rooms = (() => {
       $("#gate-title").textContent = "Just us two";
       // Windows invitations arrive through the clipboard, including when
       // the app has already selected the last conversation on this PC.
-      $("#app-options").hidden = !desktop;
-      if (desktop) $("#app-options details").open = false;
+      $("#app-options").hidden = !(desktop || (!phone && startOnPhone));
+      if (!$("#app-options").hidden) $("#app-options details").open = false;
       $("#choose-chat").hidden = !account;
       $("#switch-account").hidden = false;
       $("#gate .close").hidden = !!phone;
@@ -838,7 +896,9 @@ const Rooms = (() => {
   }
 
   $("#gate .close").onclick = () => gate.close();
-  $("#switch-account").onclick = () => signOut();
+  $("#switch-account").onclick = () => {
+    if (!remembered || window.confirm("Sign out on this device? You’ll need your username and password next time.")) signOut();
+  };
   gate.addEventListener("close", () => { if (!gate.open) $("#secret").value = ""; });
   $("#choose-chat").onclick = () => {
     $("#secret").value = "";
@@ -848,7 +908,7 @@ const Rooms = (() => {
     gate.close();
     location.assign(location.pathname + "#create-chat");
   };
-  if (desktop) $("#paste-link").onkeydown = e => {
+  $("#paste-link").onkeydown = e => {
     if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); $("#paste-invite").click(); }
   };
   $("#paste-invite").onclick = () => {
@@ -861,7 +921,7 @@ const Rooms = (() => {
       return;
     }
     field.value = "";
-    if (desktop) $("#secret").value = "";
+    $("#secret").value = "";
     goToChat(link.hash);
   };
   unlock.onsubmit = e => {
@@ -872,6 +932,135 @@ const Rooms = (() => {
     if (!invite) return requireAccount(() => resumeLast(true));
     $("#secret").value = "";
     enter(code);
+  };
+
+  const settings = $("#chat-preferences");
+  const settingsForm = $("#name-settings");
+  const sharedName = $("#shared-name");
+  const hiddenName = $("#hide-name");
+  const privateName = $("#private-name");
+  const settingsStatus = $("#settings-status");
+  const alertButton = $("#manage-alerts");
+  const alertStatus = $("#alert-status");
+  const webAlerts = "love-in-a-pop.alerts";
+  function alertsEnabled() {
+    try { return Notification.permission === "granted" && localStorage.getItem(webAlerts) === "on"; }
+    catch { return false; }
+  }
+  function describeAlerts() {
+    alertButton.hidden = desktop || (phone && !remembered) || (!phone && !("Notification" in window));
+    if (phone && !remembered) {
+      alertStatus.textContent = "Sign in with Remember my sign-in checked for background alerts on this device.";
+    } else if (desktop) {
+      alertStatus.textContent = "Close or minimize the window for private alerts. Keep the heart running by the clock.";
+    } else if (phone) {
+      alertButton.textContent = androidVersion >= 6 ? "Check Android notifications" : "Update Android app";
+      alertStatus.textContent = androidVersion >= 6
+        ? "Refresh delivery and check notification permission. Your chat will lock when you leave."
+        : "Install the latest app for background delivery.";
+    } else {
+      alertButton.textContent = alertsEnabled() ? "Turn off browser alerts" : "Turn on browser alerts";
+      alertStatus.textContent = alertButton.hidden ? "Use the installed app for private alerts." :
+        Notification.permission === "denied" ? "Allow notifications for this site in your browser settings." :
+        "Keep this chat open in a tab for alerts. For alerts after closing, use the installed app.";
+    }
+  }
+  alertButton.onclick = async () => {
+    if (phone) {
+      if (androidVersion < 6) { location.assign(plain + "android/?from=app"); return; }
+      const result = await device("alerts");
+      if (!result.ok) alertStatus.textContent = "Check notification permission in Android settings.";
+      return;
+    }
+    try {
+      if (alertsEnabled()) localStorage.removeItem(webAlerts);
+      else if (await Notification.requestPermission() === "granted") localStorage.setItem(webAlerts,"on");
+      describeAlerts();
+    } catch { alertStatus.textContent = "Your browser couldn’t enable alerts. Try the installed app."; }
+  };
+  let editing;
+
+  async function applyNames(room,labels = {}) {
+    const version = labels.version || 0;
+    if (room.labels && (version < room.labels.version ||
+        (version === room.labels.version && labels.other === room.labels.other))) return;
+    const attempt = room.labelAttempt = (room.labelAttempt || 0) + 1;
+    const peer = room.side === "owner" ? "guest" : "owner";
+    const [mine,other,nick] = await Promise.all([
+      readName(room.displayKey,"display/" + room.side,labels.mine,labels.mine ? "" : room.originalSelf || ""),
+      readName(room.displayKey,"display/" + peer,labels.other,labels.other ? "" : room.originalPeer),
+      readName(room.nickKey,"nickname",labels.nick,"")
+    ]);
+    if (attempt !== room.labelAttempt) return;
+    room.labels = {version,other:labels.other};
+    room.myName = mine;
+    room.theirName = other || "Anonymous";
+    room.nickname = nick;
+    room.peerName = nick || room.theirName;
+    if (room !== active) return;
+    $("#thread-title").title = $("#thread-title").textContent = room.peerName;
+    for (const node of stream.querySelectorAll(".sender-name")) node.textContent = room.peerName;
+    replies.rename(room.peerName);
+    if (settings.open) privateName.placeholder = room.theirName;
+  }
+
+  $("#chat-settings").onclick = () => {
+    if (!active) return;
+    editing = {room:active,version:active.labels.version};
+    describeAlerts();
+    sharedName.value = active.myName;
+    hiddenName.checked = sharedName.disabled = !active.myName;
+    privateName.value = active.nickname;
+    privateName.placeholder = active.theirName;
+    privateName.disabled = !active.nickKey;
+    settingsStatus.textContent = !active.displayKey ? "Update your browser to change names." :
+      active.nickKey ? "" : "Sign in again from My chats to edit your private nickname.";
+    settingsForm.querySelector("button").disabled = !active.displayKey;
+    settings.showModal();
+  };
+  hiddenName.onchange = () => {
+    sharedName.disabled = hiddenName.checked;
+    if (!hiddenName.checked) sharedName.focus();
+  };
+  $("#chat-preferences .close").onclick = () => settings.close();
+  settings.onclose = () => {
+    if (settings.open) return;
+    editing = null;
+    settingsForm.reset();
+    privateName.placeholder = settingsStatus.textContent = "";
+  };
+  settingsForm.onsubmit = async event => {
+    event.preventDefault();
+    const edit = editing;
+    if (!edit || edit.room !== active) return;
+    const {room,version} = edit;
+    const mine = hiddenName.checked ? "" : sharedName.value.trim();
+    const nick = privateName.value.trim();
+    if (!hiddenName.checked && !mine) {
+      settingsStatus.textContent = "Enter your name or choose Anonymous.";
+      return sharedName.focus();
+    }
+    const save = settingsForm.querySelector("button");
+    save.disabled = true;
+    settingsStatus.textContent = "Saving…";
+    try {
+      if (version !== room.labels.version) throw Object.assign(Error(),{status:409});
+      const changes = {version};
+      if (mine !== room.myName) changes.mine = await seal(room.displayKey,"display/" + room.side,mine);
+      if (nick !== room.nickname && room.nickKey) changes.nick = nick ? await seal(room.nickKey,"nickname",nick) : null;
+      if (edit !== editing || active !== room || !settings.open) return;
+      if (changes.mine !== undefined || changes.nick !== undefined) {
+        const {labels} = await api("chat-labels",changes,room);
+        if (active !== room) return;
+        await applyNames(room,labels);
+      }
+      if (editing === edit) settings.close();
+    } catch (err) {
+      if (edit !== editing) return;
+      settingsStatus.textContent = err.status === 409
+        ? "Names changed on another device. Reopen Settings to see them." : err.message;
+      if (err.status === 409) refresh(room);
+    } finally { if (editing === edit) save.disabled = false; }
   };
 
   const changeDialog = $("#code-dialog");
@@ -947,21 +1136,61 @@ const Rooms = (() => {
   const status = $("#chat-status");
   const connection = $("#connection");
   const urls = new Set();
-  let timer, clock, recorder, attachment, preparing = false, sending = false;
+  const caption = $("#caption");
+  let timer, recorder = false, attachment, preparing = false, sending = false;
   const ended = "This chat has ended or expired. Neither link can open it again.";
   const mimeTypes = ["image/jpeg","audio/webm","audio/mp4","audio/ogg"];
 
   const sound = createMessageSound($("#sound"));
+  const more = $("#chat-more"), menu = $("#chat-menu");
+  function toggleMenu(open) {
+    menu.hidden = !open;
+    more.setAttribute("aria-expanded",String(open));
+    if (open) $("#chat-settings").focus({preventScroll:true});
+  }
+  more.onclick = () => toggleMenu(menu.hidden);
+  menu.addEventListener("click",e => {
+    if (!e.target.closest("button")) return;
+    toggleMenu(false);
+    more.focus({preventScroll:true});
+  },true);
+  document.addEventListener("pointerdown",e => {
+    if (!menu.hidden && !menu.contains(e.target) && !more.contains(e.target)) toggleMenu(false);
+  });
+  document.addEventListener("keydown",e => {
+    if (e.key === "Escape" && !menu.hidden) {
+      toggleMenu(false);
+      more.focus();
+      e.preventDefault();
+    }
+  });
+  menu.addEventListener("focusout",e => {
+    if (e.relatedTarget && e.relatedTarget !== more && !menu.contains(e.relatedTarget)) toggleMenu(false);
+  });
   const replies = createReplies({stream,input,canReply:() => !sending && !preparing && !recorder});
   function incoming(room,id) {
     if (active !== room || !Number.isSafeInteger(id) || id <= room.notified) return;
     room.notified = id;
+    sound.setTyping(false);
+    if (!phone && (document.hidden || !document.hasFocus())) {
+      // A live signal is sufficient for delivery. The receipt observer
+      // still requires a visible, focused message for a read.
+      if (document.hidden) api("ack",{items:[[id,1]]},room).catch(() => {});
+      if (alertsEnabled()) {
+        try {
+          room.notice?.close();
+          room.notice = new Notification("Love in a Pop",{body:"You have a new message.",tag:"love-message",icon:"heart.svg"});
+          room.notice.onclick = () => { window.focus(); room.notice?.close(); };
+        } catch { /* Some mobile browsers require an installed app. */ }
+      }
+    }
     if (!recorder) sound.play();
   }
 
   function showPresence(room,state) {
     if (room !== active) return;
     room.peer = state;
+    sound.setTyping(state === "typing" && !recorder);
     connection.dataset.peer = state || "";
     connection.textContent = ({online:"Online",away:"Away",typing:"Typing…",recording:"Recording voice note…"})[state] || "Connected";
   }
@@ -1015,6 +1244,7 @@ const Rooms = (() => {
   }
 
   function revoke(node) {
+    if (node?.classList.contains("voice-player")) node = node.querySelector("audio");
     const url = node?.src;
     if (!url || !urls.delete(url)) return;
     if (node instanceof HTMLMediaElement) {
@@ -1103,7 +1333,7 @@ const Rooms = (() => {
     return parts;
   }
 
-  async function sendVideo(room,blob,label,duration,replyTo) {
+  async function sendVideo(room,blob,label,duration,replyTo,detail) {
     sample.firstElementChild.pause();
     const size = blob.size;
     const raw = randomBytes(32);
@@ -1118,7 +1348,7 @@ const Rooms = (() => {
         await api("video-put",{uid,index,part},room);
       },percent => status.textContent = "Sending video · " + percent + "%");
       if (room !== active) throw Error("Chat closed.");
-      await api("send",{kind:"video",uid,box,duration,replyTo},room);
+      await api("send",{kind:"video",uid,box,duration,replyTo,detail},room);
     } catch (err) {
       // A disconnected browser may miss this cleanup. The room alarm also removes abandoned uploads.
       if (room === active) api("video-cancel",{uid},room).catch(() => {});
@@ -1137,7 +1367,7 @@ const Rooms = (() => {
     if (room !== active || (duration && document.hidden)) throw Error("Open this video when you’re ready.");
     // A unique key per video lets us finish the download before claiming a timed post.
     // The server releases the sealed key only once and deletes the chunks at claim.
-    const {box,replyTo} = duration ? await api("view",{id},room) : info;
+    const {box,replyTo,detail} = duration ? await api("view",{id},room) : info;
     if (duration) bubble.remove();
     const label = author + "/video" + (duration ? "/" + duration : "");
     const meta = JSON.parse(decoder.decode(await read(room.key,videoLabel(label,info),box)));
@@ -1146,12 +1376,13 @@ const Rooms = (() => {
     for (let i = 0; i < parts.length; i++) {
       parts[i] = await readBytes(key,info.uid + "/" + i,parts[i]);
     }
+    const description = await mediaDetail(room,post,detail);
     const node = await videoNode(new Blob(parts,{type:meta.type}));
     if (room !== active || (duration ? document.hidden : !bubble.isConnected)) return revoke(node);
     if (duration) {
       node.disablePictureInPicture = true;
       node.setAttribute("controlslist","nodownload noremoteplayback");
-      openOnlyOnce(node,duration,replyTo);
+      openOnlyOnce(node,duration,replyTo,description);
     } else {
       button.replaceWith(node);
       node.scrollIntoView({block:"nearest"});
@@ -1163,7 +1394,11 @@ const Rooms = (() => {
   const single = $("#single");
   const onceDialog = $("#disappearing");
   let countdown, deadline, opening = false;
-  lifetime.onchange = () => { $("#vanish-hint").hidden = lifetime.value === "0"; };
+  lifetime.onchange = () => {
+    $("#vanish-hint").hidden = lifetime.value === "0";
+    lifetime.parentElement.classList.toggle("timed",lifetime.value !== "0");
+    $("#vanish-hint").textContent = "Anonymous · View once for " + lifetime.value + " seconds after opening";
+  };
 
   function hideView() {
     clearInterval(countdown);
@@ -1176,10 +1411,29 @@ const Rooms = (() => {
   $("#dismiss").onclick = hideView;
   onceDialog.addEventListener("cancel",hideView);
 
-  function openOnlyOnce(node,seconds,replyTo) {
+  async function mediaDetail(room,post,detail) {
+    if (!detail) return;
+    try {
+      const label = post.author + "/" + post.kind + (post.duration ? "/" + post.duration : "");
+      const value = decoder.decode(await read(room.key,label+"/detail",detail));
+      return post.kind === "voice" ? JSON.parse(value) : value;
+    } catch { return undefined; }
+  }
+
+  function addCaption(parent,value) {
+    if (!value || typeof value !== "string") return;
+    const text = document.createElement("p");
+    text.dir = "auto";
+    text.className = "media-caption";
+    text.textContent = value;
+    parent.append(text);
+  }
+
+  function openOnlyOnce(node,seconds,replyTo,description) {
     replies.forViewer(replyTo);
     const until = Date.now() + seconds * 1000;
     single.replaceChildren(node);
+    addCaption(single,description);
     const tick = () => {
       const remaining = Math.ceil((until - Date.now()) / 1000);
       $("#remaining").textContent = "Disappears in " + remaining + "s";
@@ -1188,6 +1442,7 @@ const Rooms = (() => {
     tick();
     onceDialog.showModal();
     if (node instanceof HTMLMediaElement) node.play().catch(() => {});
+    else node.querySelector(".voice-play")?.click();
     deadline = setTimeout(hideView,seconds * 1000);
     countdown = setInterval(tick,200);
   }
@@ -1208,19 +1463,19 @@ const Rooms = (() => {
         const data = await api("view",{id:post.id},room);
         bubble.remove();
         const decrypted = await read(room.key,post.author + "/" + post.kind + "/" + data.duration,data.box);
+        const description = await mediaDetail(room,post,data.detail);
         if (room !== active || document.hidden) return;
         let node;
         if (data.kind === "text") {
-          node = document.createElement("p");
-          node.dir = "auto";
-          node.textContent = decoder.decode(decrypted);
+          node = expressions.render(decoder.decode(decrypted));
         } else {
           const bytes = new Uint8Array(decrypted);
           const type = mimeTypes[bytes[0]];
           if (!type || (type === "image/jpeg") !== (data.kind === "image")) throw Error("Unsupported file.");
           node = mediaNode(new Blob([bytes.subarray(1)],{type}));
+          if (data.kind === "voice") node = Voice.player(description,node,voiceError);
         }
-        openOnlyOnce(node,data.duration,data.replyTo);
+        openOnlyOnce(node,data.duration,data.replyTo,data.kind === "image" ? description : undefined);
       } catch (err) {
         if (err.status === 410) return closed(ended);
         if (err.status === 404) bubble.remove();
@@ -1233,7 +1488,116 @@ const Rooms = (() => {
     };
   }
 
-  function addPost(room,post,text) {
+  const expressions = createExpressions(input,(sticker,node) => {
+    if (sending || preparing || recorder || attachment || !active) return;
+    attachment = {kind:"text",sticker};
+    sample.replaceChildren(node);
+    status.textContent = "Tap the pink arrow to send the sticker.";
+    controls();
+  });
+  const actions = $("#post-actions"), actionForm = $("#post-form"), actionMenu = $("#post-menu");
+  const editText = $("#edit-message"), actionError = $("#action-error");
+  let selectedPost;
+  function messageOptions(bubble,post,mine) {
+    const menu = document.createElement("button");
+    menu.type = "button";
+    menu.className = "message-menu";
+    menu.setAttribute("aria-label","Message options");
+    menu.setAttribute("aria-haspopup","dialog");
+    menu.textContent = "•••";
+    menu.onclick = () => {
+      selectedPost = {room:active,bubble,id:post.id,version:Number(bubble.dataset.edit || 0)};
+      $("#post-heading").textContent = "Message";
+      $("#post-edit").hidden = !mine || !!post.duration || post.kind !== "text" || !bubble.querySelector(".post-text p");
+      $("#post-remove").hidden = !mine;
+      $("#post-reply").hidden = !!post.duration;
+      actionError.textContent = "";
+      actionMenu.hidden = false;
+      actionForm.hidden = true;
+      actions.showModal();
+    };
+    bubble.oncontextmenu = e => {
+      if (e.target.closest("audio,video") || window.getSelection()?.toString()) return;
+      e.preventDefault();
+      menu.click();
+    };
+    (bubble.querySelector("footer") || bubble).append(menu);
+  }
+  actions.querySelector(".close").onclick = $("#action-cancel").onclick = () => actions.close();
+  actions.onclose = () => {
+    if (actions.open) return;
+    selectedPost = null;
+    editText.value = "";
+    actionError.textContent = "";
+  };
+  $("#post-reply").onclick = () => {
+    const {id} = selectedPost;
+    actions.close();
+    replies.start(id);
+  };
+  for (const [button,mode,title,hint] of [
+    ["#post-edit","edit","Edit message","Both of you will see the updated message and an Edited label."],
+    ["#post-hide","me","Delete for me","This removes it from your chat on all your devices. The other person keeps their copy."],
+    ["#post-remove","everyone","Delete for everyone","This removes it from both chats. They may have already seen or saved it."]
+  ]) {
+    $(button).onclick = () => {
+      selectedPost.mode = mode;
+      actionMenu.hidden = true;
+      actionForm.hidden = false;
+      $("#post-heading").textContent = title;
+      $("#action-hint").textContent = hint;
+      editText.hidden = mode !== "edit";
+      const submit = actionForm.querySelector(".primary");
+      submit.textContent = mode === "edit" ? "Save changes" : title;
+      submit.disabled = false;
+      if (mode === "edit") {
+        editText.value = selectedPost.bubble.querySelector(".post-text").textContent;
+        editText.focus();
+      } else $("#action-cancel").focus();
+    };
+  }
+  actionForm.onsubmit = async event => {
+    event.preventDefault();
+    const selected = selectedPost;
+    if (!selected || selected.room !== active) return;
+    const {room,id,mode,version} = selected;
+    const submit = actionForm.querySelector(".primary");
+    submit.disabled = true;
+    try {
+      if (mode === "edit") {
+        const text = editText.value.trim();
+        if (!text) throw Error("Type a message to save it.");
+        const box = await seal(room.key,room.side+"/text",text);
+        if (active !== room || selectedPost !== selected || !actions.open) return;
+        await api("edit",{id,box,version},room);
+      } else {
+        await api("delete",{id,scope:mode},room);
+        if (active === room) removeBubble(id);
+      }
+      if (selectedPost === selected) actions.close();
+      if (active === room) refresh(room);
+    } catch (err) {
+      if (selected !== selectedPost) return;
+      actionError.textContent = err.status === 409 ? "This message changed. Reopen it to edit the latest version." :
+        err.status === 404 ? "This message is no longer available." : err.message;
+    } finally { if (selected === selectedPost) submit.disabled = false; }
+  };
+
+  function setEdited(bubble,seq) {
+    bubble.dataset.edit = seq;
+    if (bubble.querySelector(".edited")) return;
+    const tag = document.createElement("span");
+    tag.className = "edited";
+    tag.textContent = "Edited · ";
+    bubble.querySelector("small").prepend(tag);
+  }
+
+  function voiceError(err) {
+    if (err.status === 410) return closed(ended);
+    status.textContent = "Couldn’t play this voice note. Tap play to try again.";
+  }
+
+  function addPost(room,post,text,detail) {
     const bubble = document.createElement("div");
     if (post.kind === "gone" || room.removed?.has(post.id)) return;
     bubble.dataset.post = post.id;
@@ -1242,14 +1606,23 @@ const Rooms = (() => {
     if (post.duration) {
       viewButton(room,post,bubble,mine);
     } else if (post.kind === "text") {
-      const p = document.createElement("p");
-      p.dir = "auto";
-      p.textContent = text;
-      bubble.append(p);
+      const body = document.createElement("div");
+      body.className = "post-text";
+      body.append(expressions.render(text));
+      bubble.append(body);
+    } else if (post.kind === "voice") {
+      bubble.append(Voice.player(detail,async () => {
+        const {box} = await api("media",{id:post.id},room);
+        const bytes = new Uint8Array(await read(room.key,post.author + "/voice",box));
+        if (room !== active || !bubble.isConnected) return;
+        const type = mimeTypes[bytes[0]];
+        if (!type?.startsWith("audio/")) throw Error("Unsupported audio.");
+        return mediaNode(new Blob([bytes.subarray(1)],{type}));
+      },voiceError));
     } else {
       const load = document.createElement("button");
       const image = post.kind === "image";
-      const label = image ? "View photo" : post.kind === "video" ? "Play video · " + videoSize(post.size) : "Load voice note";
+      const label = image ? "View photo" : "Play video · " + videoSize(post.size);
       load.textContent = label;
       load.onclick = async () => {
         load.disabled = true;
@@ -1263,8 +1636,7 @@ const Rooms = (() => {
           if (!type || image !== (bytes[0] === 0)) throw Error("Unsupported file.");
           const node = mediaNode(new Blob([bytes.subarray(1)],{type}));
           load.replaceWith(node);
-          if (image) node.onload = () => node.scrollIntoView({block:"nearest"});
-          else node.play().catch(() => {});
+          node.onload = () => node.scrollIntoView({block:"nearest"});
         } catch (err) {
           if (err.status === 410) return closed(ended);
           load.textContent = label;
@@ -1273,17 +1645,23 @@ const Rooms = (() => {
         }
       };
       bubble.append(load);
+      addCaption(bubble,detail);
     }
     const time = document.createElement("small");
-    time.textContent = (post.duration ? "Anonymous" : mine ? "You" : room.peerName) + " · " +
-      new Date(post.at).toLocaleTimeString([], {hour:"numeric",minute:"2-digit"});
+    const author = document.createElement("span");
+    if (!post.duration && !mine) author.className = "sender-name";
+    author.textContent = post.duration ? "Anonymous" : mine ? "You" : room.peerName;
+    time.append(author," · " + new Date(post.at).toLocaleTimeString([], {hour:"numeric",minute:"2-digit"}));
     bubble.append(time);
     replies.decorate(bubble,post,mine,text,time,room.peerName);
+    if (post.edited) setEdited(bubble,post.edited);
+    messageOptions(bubble,post,mine);
     stream.append(bubble);
     room.receipts.add(bubble,time,post,mine);
   }
 
   function removeBubble(id) {
+    if (selectedPost?.id === id && actions.open) actions.close();
     active?.receipts?.forget(id);
     replies.forget(id);
     const bubble = stream.querySelector('[data-post="' + id + '"]');
@@ -1327,9 +1705,23 @@ const Rooms = (() => {
     room.busy = true;
     let delay = 4000;
     try {
-      const {posts,lastId,gone,revision,mediaLeft,receipts=[]} = await api("sync",{after:room.after,revision:room.revision,cursor:room.cursor},room);
+      const {posts,lastId,gone,revision,mediaLeft,receipts=[],labels,edits=[],editCursor} =
+        await api("sync",{after:room.after,revision:room.revision,cursor:room.cursor,editCursor:room.editCursor},room);
+      if (room === active && labels) await applyNames(room,labels);
       if (room !== active) return;
       gone.forEach(removeBubble);
+      for (const edit of edits) {
+        const bubble = stream.querySelector('[data-post="' + edit.id + '"]');
+        if (!bubble || Number(bubble.dataset.edit || 0) >= edit.seq) continue;
+        let value;
+        try { value = decoder.decode(await read(room.key,edit.author+"/text",edit.box)); }
+        catch { continue; }
+        if (active !== room) return;
+        bubble.querySelector(".post-text")?.replaceChildren(expressions.render(value));
+        replies.edit(edit.id,value);
+        setEdited(bubble,edit.seq);
+      }
+      room.editCursor = editCursor;
       storagePanel.sync(mediaLeft,gone);
       room.revision = revision;
       room.mediaLeft = mediaLeft;
@@ -1341,9 +1733,10 @@ const Rooms = (() => {
           try { text = decoder.decode(await read(room.key,post.author + "/text",post.box)); }
           catch { text = "This message couldn’t be read."; }
         }
+        const detail = await mediaDetail(room,post,post.detail);
         if (room !== active) return;
         if (post.kind !== "gone" && post.author !== room.side) incoming(room,post.id);
-        addPost(room,post,text);
+        addPost(room,post,text,detail);
         room.after = post.id;
         room.removed?.delete(post.id);
       }
@@ -1355,7 +1748,7 @@ const Rooms = (() => {
       else if (posts.some(p => p.kind !== "gone")) jump.hidden = false;
       showPresence(room,room.updates.live ? room.peer : null);
       // Keep polling as a fallback if WebSockets are unavailable or silently drop.
-      delay = room.after < lastId ? 30 : room.updates.live ? 30000 : 3000;
+      delay = room.after < lastId || edits.length >= 25 ? 30 : room.updates.live ? 30000 : 3000;
     } catch (err) {
       if (room !== active) return;
       if (err.status === 410) return closed(ended);
@@ -1376,13 +1769,21 @@ const Rooms = (() => {
     lifetime.disabled = busy;
     $("#storage").disabled = busy || !!recorder;
     $("#attach").disabled = busy || !!recorder || !!attachment;
+    $("#open-expressions").disabled = busy || !!recorder || !!attachment;
     record.disabled = busy || !!attachment;
     record.classList.toggle("recording",!!recorder);
     record.querySelector("span").textContent = recorder ? "Stop" : "Voice";
     record.setAttribute("aria-label",recorder ? "Stop recording" : "Record voice note");
+    record.title = recorder ? "Stop and preview" : "Tap to record or hold to send on release";
+    send.classList.toggle("composing",!!attachment || !!input.value.trim());
+    send.classList.toggle("has-attachment",!!attachment);
+    send.classList.toggle("capturing",recorder);
+    sample.hidden = recorder;
+    caption.hidden = !["image","video"].includes(attachment?.kind);
+    caption.readOnly = sending;
     input.disabled = !!recorder || !!attachment || preparing;
     input.readOnly = sending;
-    $("#send-now").disabled = busy || !!recorder || !(attachment || input.value.trim());
+    $("#send-now").disabled = busy || !(recorder || attachment || input.value.trim());
     $("#discard").disabled = sending;
     $("#cancel-reply").disabled = sending;
     draft.hidden = !recorder && !attachment;
@@ -1390,13 +1791,10 @@ const Rooms = (() => {
 
   function discard() {
     active?.updates?.signal("");
-    clearInterval(clock);
-    if (recorder) {
-      recorder.onstop = null;
-      if (recorder.state === "recording") recorder.stop();
-      recorder.stream.getTracks().forEach(t => t.stop());
-      recorder = null;
-    }
+    voice.reset();
+    recorder = false;
+    Writing.clear();
+    caption.value = "";
     revoke(sample.firstElementChild);
     sample.replaceChildren();
     attachment = null;
@@ -1404,10 +1802,11 @@ const Rooms = (() => {
     controls();
   }
 
-  function preview(kind,blob) {
+  function preview(kind,blob,detail) {
     if (!blob.size || blob.size > 1280000) throw Error("Try a smaller photo or a shorter recording.");
-    attachment = {kind,blob};
-    sample.replaceChildren(mediaNode(blob));
+    attachment = {kind,blob,detail};
+    const node = mediaNode(blob);
+    sample.replaceChildren(kind === "voice" ? Voice.player(detail,node,voiceError) : node);
     status.textContent = kind === "image" ? "Photo ready. Tap the pink arrow to send." : "Listen before sending.";
   }
 
@@ -1461,58 +1860,24 @@ const Rooms = (() => {
     }
   };
 
-  record.onclick = async () => {
-    if (recorder) {
-      if (recorder.state === "recording") recorder.stop();
-      return;
-    }
-    const room = active;
-    let mic;
-    preparing = true;
-    controls();
-    try {
-      if (!window.MediaRecorder || !navigator.mediaDevices?.getUserMedia)
-        throw Error("This browser can’t record voice notes.");
-      const mimeType = ["audio/webm;codecs=opus","audio/mp4","audio/ogg;codecs=opus","audio/webm"]
-        .find(t => MediaRecorder.isTypeSupported(t));
-      if (!mimeType) throw Error("This browser can’t record a supported audio format.");
-      mic = await navigator.mediaDevices.getUserMedia({audio:true});
-      if (room !== active) return mic.getTracks().forEach(t => t.stop());
-      const pieces = [];
-      const capture = new MediaRecorder(mic,{mimeType,audioBitsPerSecond:32000});
-      recorder = capture;
-      capture.ondataavailable = e => { if (e.data.size) pieces.push(e.data); };
-      capture.onstop = () => {
-        mic.getTracks().forEach(t => t.stop());
-        if (room !== active || recorder !== capture) return;
-        room.updates?.signal("");
-        clearInterval(clock);
-        recorder = null;
-        try { preview("voice",new Blob(pieces,{type:mimeType.split(";")[0]})); }
-        catch (err) { discard(); status.textContent = err.message; }
-        controls();
-      };
-      capture.onerror = () => { discard(); status.textContent = "Recording stopped. Please try again."; };
-      capture.start();
-      room.updates?.signal("recording");
-      const start = Date.now();
-      const tick = () => {
-        const seconds = Math.floor((Date.now()-start)/1000);
-        sample.textContent = "Recording · " + seconds + "s / 60s";
-        if (seconds >= 60 && capture.state === "recording") capture.stop();
-      };
-      status.textContent = "Tap the square to stop and listen.";
-      tick();
-      clock = setInterval(tick,250);
-    } catch (err) {
-      mic?.getTracks().forEach(t => t.stop());
-      recorder = null;
-      status.textContent = err.name === "NotAllowedError" ? "Allow microphone access to record a voice note." : err.message;
-    } finally {
-      preparing = false;
+  const voice = Voice.setup({
+    button:record,status,discard,
+    signal:state => active?.updates?.signal(state),
+    change() {
+      recorder = true;
+      sound.setTyping(false);
+      Writing.clear();
       controls();
+    },
+    ready(blob,detail,autoSend) {
+      recorder = false;
+      try {
+        preview("voice",blob,detail);
+        controls();
+        if (autoSend) send.requestSubmit();
+      } catch (err) { discard(); status.textContent = err.message; }
     }
-  };
+  });
 
   input.oninput = () => {
     controls();
@@ -1528,7 +1893,8 @@ const Rooms = (() => {
   send.onsubmit = async e => {
     e.preventDefault();
     const room = active;
-    if (sending || recorder || preparing || (!attachment && !input.value.trim())) return;
+    if (recorder) return voice.stop(true);
+    if (sending || preparing || (!attachment && !input.value.trim())) return;
     sending = true;
     active?.updates?.signal("");
     status.textContent = "Sending…";
@@ -1538,11 +1904,15 @@ const Rooms = (() => {
     controls();
     try {
       const label = room.side + "/" + kind + (duration ? "/" + duration : "");
+      const meta = kind === "voice" ? JSON.stringify(attachment.detail) : !caption.hidden && caption.value.trim();
+      const detail = meta ? await seal(room.key,label+"/detail",meta) : undefined;
+      if (room !== active) return;
       if (kind === "video") {
-        await sendVideo(room,attachment.blob,label,duration,replyTo);
+        await sendVideo(room,attachment.blob,label,duration,replyTo,detail);
       } else {
         let data = input.value.trim();
-        if (attachment) {
+        if (attachment?.sticker) data = attachment.sticker;
+        else if (attachment) {
           const blob = attachment.blob;
           data = new Uint8Array(blob.size+1);
           data[0] = mimeTypes.indexOf(blob.type);
@@ -1550,7 +1920,7 @@ const Rooms = (() => {
         }
         const box = await seal(room.key,label,data);
         if (room !== active) return;
-        await api("send",{kind,box,duration,replyTo},room);
+        await api("send",{kind,box,duration,replyTo,detail},room);
       }
       if (room !== active) return;
       if (!attachment) input.value = "";
@@ -1570,6 +1940,12 @@ const Rooms = (() => {
   };
 
   function dispose() {
+    toggleMenu(false);
+    expressions.close();
+    Writing.clear();
+    if (actions.open) actions.close();
+    if (settings.open) settings.close();
+    active?.notice?.close();
     if (changeDialog.open) changeDialog.close();
     active?.updates?.stop();
     active?.receipts?.stop();
@@ -1608,10 +1984,13 @@ const Rooms = (() => {
     if (tab) api("forget",{},{...active,tab}).catch(() => {});
     dispose();
     await forgetAccount();
-    if (phone) return home();
+    if (phone || startOnPhone) return home();
     location.reload();
   }
-  $("#lock").onclick = () => remembered ? home() : signOut();
+  $("#lock").onclick = () => {
+    if (phone || remembered) return home();
+    signOut();
+  };
   window.addEventListener("pagehide",() => {
     stopLibrary();
     if (invite) closed("Locked.");
@@ -1625,6 +2004,7 @@ const Rooms = (() => {
   }
   window.addEventListener("online",resumeChat);
   window.addEventListener("offline",() => {
+    sound.setTyping(false);
     if (!active || thread.hidden) return;
     connection.dataset.peer = "";
     connection.textContent = "Reconnecting…";

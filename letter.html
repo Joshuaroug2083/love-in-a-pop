@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-windows-version="1.0.0">
+<html lang="en" data-windows-version="1.0.1">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -18,13 +18,16 @@
   <link rel="icon" href="heart.svg" type="image/svg+xml">
   <link rel="stylesheet" href="love.css?v=7">
   <script defer src="love.js?v=7"></script>
-  <link rel="stylesheet" href="thread.css?v=17">
-  <script defer src="guide.js?v=15"></script>
+  <link rel="stylesheet" href="thread.css?v=22">
+  <script defer src="voice.js?v=1"></script>
+  <script defer src="expressions.js?v=2"></script>
+  <script defer src="writing.js?v=2"></script>
+  <script defer src="guide.js?v=17"></script>
   <script defer src="storage.js?v=11"></script>
-  <script defer src="realtime.js?v=13"></script>
-  <script defer src="replies.js?v=11"></script>
+  <script defer src="realtime.js?v=15"></script>
+  <script defer src="replies.js?v=14"></script>
   <script defer src="receipts.js?v=12"></script>
-  <script defer src="private.js?v=18"></script>
+  <script defer src="private.js?v=22"></script>
   <script defer src="notes.js?v=12"></script>
 </head>
 <body>
@@ -427,15 +430,96 @@
     </div>
   </div>
 </dialog>
+<dialog id="expressions" aria-labelledby="expressions-title">
+  <div class="sheet">
+    <button type="button" class="close" aria-label="Close emoji and sticker picker">×</button>
+    <h2 id="expressions-title">Emoji &amp; stickers</h2>
+    <div id="expressions-tabs" role="group" aria-label="Choose a pack"></div>
+    <div id="expressions-grid"></div>
+    <p id="expressions-hint" class="tip" role="status" dir="auto"></p>
+    <button type="button" id="expressions-done" class="secondary">Done</button>
+    <p class="art-credit">OpenMoji · CC BY-SA 4.0 &amp; Twemoji · CC BY 4.0<br>Kisses · CC0 &amp; public domain</p>
+  </div>
+</dialog>
+<dialog id="post-actions" aria-labelledby="post-heading">
+  <div class="sheet">
+    <button type="button" class="close" aria-label="Close message options">×</button>
+    <h2 id="post-heading">Message</h2>
+    <div id="post-menu">
+      <button type="button" class="secondary" id="post-reply">Reply</button>
+      <button type="button" class="secondary" id="post-edit">Edit</button>
+      <button type="button" class="secondary" id="post-hide">Delete for me</button>
+      <button type="button" class="secondary" id="post-remove">Delete for everyone</button>
+    </div>
+    <form id="post-form" hidden>
+      <textarea id="edit-message" rows="4" maxlength="2000" aria-label="Edit your message" dir="auto"></textarea>
+      <p id="action-hint" class="tip"></p>
+      <button class="primary" type="submit">Save changes</button>
+      <button class="secondary" id="action-cancel" type="button">Cancel</button>
+    </form>
+    <p class="tip" id="action-error" role="status"></p>
+  </div>
+</dialog>
+<dialog id="chat-preferences" aria-labelledby="settings-heading">
+  <div class="sheet">
+    <button class="close" type="button" aria-label="Close settings">×</button>
+    <h2 id="settings-heading">Chat settings</h2>
+    <p class="intro">These names apply only to this chat. Your sign-in and the original letter stay the same.</p>
+    <form id="name-settings" autocomplete="off">
+      <label for="shared-name">My name in this chat</label>
+      <p id="shared-name-help" class="tip">The other person sees this name.</p>
+      <input id="shared-name" type="text" maxlength="32" dir="auto" aria-describedby="shared-name-help" placeholder="Your display name">
+      <label class="check"><input type="checkbox" id="hide-name">Show me as Anonymous</label>
+      <label for="private-name">My nickname for them</label>
+      <p id="private-name-help" class="tip">Only you see this. Clear it to use their name again.</p>
+      <input id="private-name" type="text" maxlength="32" dir="auto" aria-describedby="private-name-help">
+      <p id="settings-status" class="tip" role="status"></p>
+      <button class="primary" type="submit">Save changes</button>
+    </form>
+    <div class="alert-settings">
+      <label class="check"><input type="checkbox" id="typing-sound" checked>Play a sound when they type</label>
+      <div class="typing-options">
+        <select id="typing-style" aria-label="Typing sound">
+          <option value="soft">Soft taps</option>
+          <option value="click_001">Light clicks</option>
+          <option value="switch_001">Mechanical keys</option>
+          <option value="tick_002">Tiny ticks</option>
+          <option value="drop_002">Raindrops</option>
+          <option value="glass_005">Glass taps</option>
+          <option value="pluck_001">Plucks</option>
+        </select>
+        <button type="button" id="preview-typing" class="secondary" aria-label="Preview typing sound">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6 4v16l13-8Z"/></svg>Preview
+        </button>
+      </div>
+      <p id="typing-status" role="status" class="tip"></p>
+      <label class="check"><input type="checkbox" id="auto-correct" checked>Fix common English typos as I type</label>
+      <label class="check"><input type="checkbox" id="spell-check" checked>Suggest English spellings</label>
+      <button type="button" id="manage-alerts" class="secondary">Message alerts</button>
+      <p class="tip" id="alert-status" role="status"></p>
+    </div>
+  </div>
+</dialog>
 <section id="thread" aria-labelledby="thread-title" hidden>
   <div class="chat-paper">
     <header>
       <svg viewBox="0 0 100 100" aria-hidden="true"><use href="#red" width="100" height="100"/></svg>
-      <div><h1 id="thread-title" dir="auto">Just us two</h1><div class="presence-line"><small id="connection" role="status">Connecting…</small>
-        <button id="change-code" type="button" aria-haspopup="dialog">Change code</button></div></div>
-      <button type="button" id="storage" aria-haspopup="dialog">Storage</button>
-      <button type="button" id="lock" title="Lock and sign out">Lock</button>
-      <button type="button" id="end">End chat</button>
+      <div><h1 id="thread-title" dir="auto">Just us two</h1>
+        <small id="connection" role="status">Connecting…</small></div>
+      <button type="button" id="lock" title="Lock chat" aria-label="Lock chat">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></svg>
+      </button>
+      <button id="chat-more" aria-controls="chat-menu" aria-expanded="false" title="Chat menu" aria-label="Chat menu" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5h.01M12 12h.01M12 19h.01" stroke-width="4"/></svg>
+      </button>
+      <nav id="chat-menu" aria-label="Chat controls" hidden>
+        <button id="chat-settings" type="button" aria-haspopup="dialog">Chat settings</button>
+        <button id="change-code" type="button" aria-haspopup="dialog">Change code</button>
+        <button type="button" id="storage" aria-haspopup="dialog">Storage</button>
+        <button id="sound" type="button" aria-label="Message sound" aria-pressed="true"><span>Sound</span></button>
+        <button type="button" data-guide="4">Help</button>
+        <button type="button" id="end">End chat</button>
+      </nav>
     </header>
     <div id="stream" role="log" aria-label="Chat messages" aria-live="polite">
       <p class="welcome">Find this thread in My chats. Keep your code.<br>Chats expire after 30 days without a new message.</p>
@@ -448,40 +532,44 @@
       </div>
       <p role="status" id="chat-status" class="tip"></p>
       <div id="draft" hidden>
-        <div id="sample"></div>
-        <button type="button" id="discard">Discard</button>
-      </div>
-      <div class="vanish-line">
-        <button type="button" data-guide="4" class="help">Help</button>
-        <button id="sound" type="button" aria-label="Message sound" aria-pressed="true">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M3 9h4l5-4v14l-5-4H3Z"/>
-            <path class="waves" d="M16 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/>
-            <path class="quiet" d="m16 9 6 6m0-6-6 6"/>
-          </svg>
-          <span>Sound</span>
+        <button type="button" id="discard" title="Delete draft" aria-label="Delete draft">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 14q0 1 2 1h8q2 0 2-1l1-14M10 10v7m4-7v7"/></svg>
         </button>
-        <label class="sr-only" for="lifetime">Message</label>
-        <select id="lifetime">
+        <div id="sample"></div>
+        <div id="voice-meter" hidden>
+          <span id="voice-clock">0:00</span>
+          <canvas width="400" height="72" aria-label="Microphone waveform"></canvas>
+          <button id="pause-voice" type="button" aria-label="Pause recording" title="Pause recording">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path class="bars" stroke-width="4" d="M8 5v14m8-14v14"/><path class="triangle" fill="currentColor" d="M6 4v16l13-8Z"/></svg>
+          </button>
+        </div>
+      </div>
+      <textarea id="caption" placeholder="Add a caption…" aria-label="Caption" rows="1" maxlength="500" dir="auto" hidden></textarea>
+      <p id="vanish-hint" class="tip" hidden>No name shown. The timer starts when they open it.</p>
+      <form id="send" autocomplete="off">
+        <label class="timer-control" title="Keep in chat or view once">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="14" r="8"/><path d="M12 10v4l3 2M10 2h4m-2 0v4m7 0-2 2"/></svg>
+          <select id="lifetime" aria-label="Keep in chat or view once">
           <option value="0">Keep in chat</option>
           <option value="5">View once · 5 sec</option>
           <option value="10">View once · 10 sec</option>
           <option value="30">View once · 30 sec</option>
           <option value="60">View once · 60 sec</option>
-        </select>
-      </div>
-      <p id="vanish-hint" class="tip" hidden>No name shown. In a two-person chat, they may still know it’s you. The timer starts when they open it.</p>
-      <form id="send" autocomplete="off">
+          </select>
+        </label>
         <input type="file" id="photo" accept="image/*,video/*" hidden>
         <button type="button" id="attach" aria-label="Choose photo or video" title="Choose a photo or a video up to 30 MB">
           <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="m3 17 5-5 4 4 4-6 5 6"/><circle cx="9" cy="8" r="1.4"/></svg>
           <span>Media</span>
         </button>
-        <button type="button" id="record" aria-label="Record voice note">
+        <button type="button" id="record" aria-label="Record voice note" title="Tap to record or hold to send on release">
           <svg viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M9 22h6"/></svg>
           <span>Voice</span>
         </button>
-        <textarea id="say" aria-label="Message" placeholder="Say something…" maxlength="2000" rows="1" dir="auto"></textarea>
+        <button type="button" id="open-expressions" title="Emoji and stickers" aria-label="Emoji and stickers" aria-haspopup="dialog">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M8 14q4 6 8 0M8.5 9v1m7-1v1"/></svg><span>Emoji</span>
+        </button>
+        <textarea id="say" aria-label="Message" placeholder="Message" maxlength="2000" rows="1" dir="auto"></textarea>
         <button type="submit" id="send-now" aria-label="Send">
           <svg viewBox="0 0 24 24"><path d="m3 3 19 9-19 9 3-9-3-9ZM6 12h15"/></svg>
         </button>
@@ -489,6 +577,19 @@
     </div>
   </div>
 </section>
+<template id="voice-controls">
+  <div class="voice-player">
+    <button type="button" class="voice-play" aria-label="Play voice note">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path class="triangle" fill="currentColor" d="M6 4v16l13-8Z"/><path class="bars" stroke-width="4" d="M8 5v14m8-14v14"/></svg>
+    </button>
+    <div class="voice-timeline">
+      <canvas width="400" height="72" aria-hidden="true"></canvas>
+      <input type="range" min="0" max="1000" value="0" aria-label="Seek in voice note">
+      <span class="voice-time"></span>
+    </div>
+    <button type="button" class="voice-speed" aria-label="Playback speed">1×</button>
+  </div>
+</template>
 <dialog id="storage-dialog" aria-labelledby="storage-title">
   <div class="sheet">
     <button type="button" class="close" aria-label="Close storage" autofocus>×</button>

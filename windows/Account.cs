@@ -16,16 +16,41 @@ namespace LoveInAPop
         readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 2048, RecursionLimit = 3 };
         readonly string path;
         readonly string guide;
+        readonly string preferences;
 
         internal Account(string directory)
         {
             Directory.CreateDirectory(directory);
             path = Path.Combine(directory, "account.dat");
             guide = Path.Combine(directory, "guide.seen");
+            preferences = Path.Combine(directory, "preferences.json");
         }
 
         public bool GuideSeen { get { return File.Exists(guide); } }
         public bool Remembered { get { return File.Exists(path); } }
+
+        // The private browser profile is discarded on lock. Restore only
+        // these device options, separately from account credentials.
+        static bool Allowed(string name, string value)
+        {
+            if (name == "love-in-a-pop.typing-style")
+                return value != null && Regex.IsMatch(value, @"\A(soft|click_001|switch_001|tick_002|drop_002|glass_005|pluck_001)\z");
+            return (name == "love-in-a-pop.sound" || name == "love-in-a-pop.typing-sound" ||
+                    name == "auto-correct" || name == "spell-check") && (value == "on" || value == "off");
+        }
+
+        Fields ReadPreferences()
+        {
+            var safe = new Fields();
+            try {
+                if (File.Exists(preferences))
+                    foreach (var item in json.Deserialize<Fields>(File.ReadAllText(preferences)))
+                        if (Allowed(item.Key,item.Value as string)) safe[item.Key] = item.Value;
+            } catch { /* Use defaults if a preference file is unreadable. */ }
+            return safe;
+        }
+
+        public string Preferences { get { return json.Serialize(ReadPreferences()); } }
 
         static string Field(Fields input, string key, string pattern)
         {
@@ -64,6 +89,14 @@ namespace LoveInAPop
                 var input = json.Deserialize<Fields>(message);
                 string op = (string)input["op"];
                 if (op == "guide") { File.WriteAllText(guide, "yes"); return null; }
+                if (op == "preference") {
+                    string name = input["name"] as string, value = input["value"] as string;
+                    if (!Allowed(name,value)) return null;
+                    var prefs = ReadPreferences();
+                    prefs[name] = value;
+                    File.WriteAllText(preferences,json.Serialize(prefs));
+                    return null;
+                }
                 seq = (int)input["seq"];
                 if (seq < 1) return null;
                 switch (op)

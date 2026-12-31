@@ -25,13 +25,13 @@ const Guide = (() => {
       "Type the shared code you agreed on. Read your letter and tap Open chat."
     ]],
     ["Media & voice", "Talk together", [
-      "Type a message and tap the pink arrow to send it. Tap the picture marked Media to pick a photo.",
-      "Tap Media to pick a video up to 30 MB. You can watch it before sending.",
-      "Tap the microphone to record for up to a minute. Tap the square to stop.",
-      "Listen before you send. Tap the arrow to share it, or Discard to try again."
+      "Tap the picture to pick a photo or a video up to 30 MB. Add a caption if you like. Tap the pink arrow to send.",
+      "Hold the microphone to talk. Let go to send, slide left to cancel, or slide up to keep recording hands free.",
+      "You can also tap the microphone once to start. Record for up to a minute. Tap pause to take a break, then resume.",
+      "Tap the square to stop and listen. Tap the trash can to delete it or the arrow to send it. Tap the speed button to play a voice note faster."
     ]],
     ["View once", "Make it disappear", [
-      "Above the typing box, tap Keep in chat. Pick View once and choose how many seconds.",
+      "Tap the little timer beside your message. Pick View once and choose how many seconds.",
       "Send your message. Their timer starts when they open it. It then disappears for both of you.",
       "Your name stays hidden, but there are only two of you. They could still guess or take a screenshot."
     ]],
@@ -39,15 +39,17 @@ const Guide = (() => {
       "Tap Lock when you leave. Sign in to My chats, pick your chat and type the shared code to return.",
       "Look for their name in My chats. If they left their name blank, choose Anonymous. Open an older Private invitation once to refresh its name.",
       "The chat with the newest message comes first. The pink number beside each name tells you how many messages you haven’t read.",
-      "In the Android or Windows app, remember your sign-in to start with your shared code. Either of you can tap Change code under the name. Agree on the new one first.",
-      "Need space? Tap Storage. Pick the files, tap Remove selected, then confirm. They disappear for both of you.",
+      "Tap the three dots at the top, then Chat settings. Change the name they see or choose Anonymous. Give them a nickname that only you can see. Tap Save changes.",
+      "Remember your sign-in to start the app with just your shared code. To change it, agree on a new one, then tap the three dots at the top and choose Change code.",
+      "Need space? Tap the three dots at the top and choose Storage. Pick the files, tap Remove selected, then confirm. They disappear for both of you.",
       "End chat closes it for both of you. Chats also close after thirty days without a new message."
     ]],
     ["Live chat", "Talk in real time", [
       "Online means the other person has this chat on screen. You can see when they type or record a voice note.",
       "One tick means sent. Two ticks mean delivered. Two pink ticks mean read. A view-once message disappears when opened.",
-      "Swipe right or tap Reply on a message. Type your answer and send. Tap the quote to find the original.",
-      "Tap Sound to mute the alert. Tap Muted to hear it and turn it back on.",
+      "Swipe right or tap the curved arrow to reply. Tap the three dots on your message to edit or delete it.",
+      "Tap the smiley face for emojis and stickers. In Chat settings you can turn spelling help on or off.",
+      "You’ll hear soft taps when they type. Tap the three dots at the top, then Chat settings. Choose a typing sound and tap Preview to listen. You can turn it off here too.",
       "Refreshing this tab can remember your sign-in for a day. You still need the shared code. Tap Lock when you leave."
     ]]
   ];
@@ -95,7 +97,7 @@ const Guide = (() => {
 
   function narrate() {
     voiceError.textContent = "";
-    if (![0,2,4,6].includes(page)) return speak();
+    if (![0,2].includes(page)) return speak();
     const clip = new Audio("narration/" + (page + 1) + ".mp3");
     playing = clip;
     listen.setAttribute("aria-pressed","true");
@@ -103,11 +105,6 @@ const Guide = (() => {
     clip.onended = () => {
       if (playing !== clip) return;
       stopSpeaking();
-      // Supplement the original recordings with newer tips.
-      if (synth && window.SpeechSynthesisUtterance) {
-        if (page === 4) speak([topics[4][2][1]]);
-        if (page === 6) speak([topics[6][2][2],topics[6][2][3]]);
-      }
     };
     const unavailable = () => {
       if (playing !== clip) return;

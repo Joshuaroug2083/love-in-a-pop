@@ -98,11 +98,12 @@ with sync_playwright() as engine:
     assert_rows(shelf,["Jamie","Amara"],[2,0])
     reader=visit(links[1]["mine"],"a")
     assert_rows(shelf,["Jamie","Amara"],[1,0])
-    reader.locator(".bubble:not(.sent) button:not(.reply):not(.quote)").click()
+    reader.locator(".bubble:not(.sent) button:not(.reply):not(.quote):not(.message-menu):not(.voice-speed)").click()
     expect(reader.locator("#single")).to_have_text("Secret once")
     assert_rows(shelf,["Amara","Jamie"],[0,0])
     print("View-once stayed unread until opened and removed from sort order")
     for p in [earlier,later]:
+        p.click("#chat-more")
         p.click("#end")
         p.click("#delete-room")
         expect(p.locator(".invalid")).to_be_visible()

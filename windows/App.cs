@@ -12,7 +12,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Love in a Pop")]
 [assembly: AssemblyProduct("Love in a Pop")]
-[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.0.1.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace LoveInAPop
@@ -297,9 +297,13 @@ namespace LoveInAPop
                 await web.AddScriptToExecuteOnDocumentCreatedAsync(@"
                     (() => {
                         if (window !== top || location.origin !== '" + Origin + @"' || location.pathname !== '/' || location.search) return;
+                        try {
+                            for (const [key,value] of Object.entries(" + account.Preferences + @")) localStorage.setItem(key,value);
+                        } catch {}
                         const device = window.LoveDevice = {
                             platform:'windows', version:'" + Assembly.GetExecutingAssembly().GetName().Version.ToString(3) + @"',
                             guideSeen:" + (account.GuideSeen ? "true" : "false") + @",
+                            preference:(name,value) => chrome.webview.postMessage(JSON.stringify({op:'preference',name,value})),
                             postMessage:message => chrome.webview.postMessage(message)
                         };
                         chrome.webview.addEventListener('message',e => device.onmessage?.(e));

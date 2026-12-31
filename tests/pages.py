@@ -20,6 +20,8 @@ with sync_playwright() as pw:
         assert p.url==site
         expect(p.locator('.primary')).to_contain_text('Download Android APK')
         expect(p.locator('.windows-download')).to_have_text('Download for Windows')
+        for link in ['.nav','.how:not(.help-link)']:
+            expect(p.locator(link)).to_have_attribute('href','https://love-in-a-pop.joshuaredeem.workers.dev/#app')
         assert p.evaluate('document.documentElement.scrollWidth <= innerWidth && document.querySelector("header").offsetHeight < 120')
         if w==390: p.screenshot(path='tests/screenshots/pages-root.png')
         if w==1280: p.screenshot(path='tests/screenshots/pages-windows.png')

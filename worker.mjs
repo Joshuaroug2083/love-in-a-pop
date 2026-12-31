@@ -35,7 +35,7 @@ export default {
       return space.get(id).fetch(req);
     }
     if (req.method !== "POST") return fail(403);
-    const route = /^\/api\/(login|register|list|inbox|push-device|remove-profile|create|[0-9a-f]{64}\/(?:open|key|shelf-name|change-code|ack|sync|watch|forget|send|media|view|end|storage|remove-media|video-start|video-put|video-get|video-cancel))$/.exec(url.pathname);
+    const route = /^\/api\/(login|register|list|inbox|push-device|remove-profile|create|[0-9a-f]{64}\/(?:open|key|shelf-name|chat-labels|change-code|ack|sync|watch|forget|send|edit|delete|media|view|end|storage|remove-media|video-start|video-put|video-get|video-cancel))$/.exec(url.pathname);
     if (!route) return fail(404);
     const [room, action] = route[1].split("/");
     const binary = action === "video-put";
@@ -79,11 +79,12 @@ export default {
         // needs to download the encrypted bookmarks or open any conversations.
         if (body.watch != null && (!validKey(body.watch) || body.offset)) return fail(400);
         const live = body.watch ? await profile.watchList(body.watch) : undefined;
+        const receivedAt = Number.isSafeInteger(body.receivedAt) && body.receivedAt > 0 ? body.receivedAt : 0;
         const ids = await profile.page(body.offset);
         const items = await Promise.all(ids.map(async id => {
           const thread = env.ROOMS.get(env.ROOMS.idFromString(id));
           const through = body.delivered?.[id];
-          const info = await thread.inbox(user,Number.isSafeInteger(through) ? through : 0);
+          const info = await thread.inbox(user,Number.isSafeInteger(through) ? through : 0,false,receivedAt);
           return info && {room:id,...info};
         }));
         return reply({items:items.filter(Boolean),more:ids.length === 12,live});
@@ -222,7 +223,7 @@ export class LetterRoom extends DurableObject {
     const abandoned = this.db.exec("SELECT * FROM videos WHERE author=? AND post IS NULL",side).toArray();
     for (const item of abandoned) this.removeVideo(item);
     const {bytes,expires} = this.db.exec("SELECT bytes,expires FROM room").one();
-    if (storedBytes(size) + 512 > mediaLeft(bytes)) return mediaFull(bytes);
+    if (storedBytes(size) + 512 + 2400 > mediaLeft(bytes)) return mediaFull(bytes);
     const uid = crypto.randomUUID();
     this.db.exec("INSERT INTO videos VALUES(?,?,?,NULL,?)",uid,side,size,now + 30 * 60000);
     this.db.exec("UPDATE room SET bytes=bytes+?",storedBytes(size));
@@ -275,10 +276,12 @@ export class LetterRoom extends DurableObject {
   // sender is needed to decide what to remove. Pre-video rooms have no videos table.
   attachments() {
     const videos = this.exists("videos");
+    const extras = this.exists("media_details");
     const rows = this.db.exec(`
       SELECT p.id,p.kind,p.at,CASE WHEN p.duration=0 THEN p.author END AS author,
-             length(CAST(p.box AS BLOB)) AS bytes,${videos ? "v.size" : "NULL"} AS size
+             length(CAST(p.box AS BLOB)) + ${extras ? "COALESCE(length(d.box),0)" : "0"} AS bytes,${videos ? "v.size" : "NULL"} AS size
       FROM posts p ${videos ? "LEFT JOIN videos v ON v.post=p.id" : ""}
+      ${extras ? "LEFT JOIN media_details d ON d.post=p.id" : ""}
       WHERE p.kind IN ('image','video','voice')
     `).toArray();
     for (const file of rows) {
@@ -304,6 +307,7 @@ export class LetterRoom extends DurableObject {
           this.db.exec("DELETE FROM parts WHERE uid IN (SELECT uid FROM videos WHERE post IN (SELECT value FROM json_each(?)))",keys);
           this.db.exec("DELETE FROM videos WHERE post IN (SELECT value FROM json_each(?))",keys);
         }
+        if (this.exists("media_details")) this.db.exec("DELETE FROM media_details WHERE post IN (SELECT value FROM json_each(?))",keys);
         if (this.exists("receipts")) this.db.exec("DELETE FROM receipts WHERE post IN (SELECT value FROM json_each(?))",keys);
         if (this.exists("replies")) this.db.exec("DELETE FROM replies WHERE post IN (SELECT value FROM json_each(?))",keys);
         this.db.exec("UPDATE posts SET box=NULL,kind='gone',author=NULL,duration=0 WHERE id IN (SELECT value FROM json_each(?))",keys);
@@ -328,23 +332,40 @@ export class LetterRoom extends DurableObject {
     } else await this.ctx.storage.setAlarm(row.expires);
   }
 
+  // A participant can read the two shared labels and only their own nickname.
+  labelsFor(side) {
+    if (!this.exists("chat_labels")) return undefined;
+    const self = this.db.exec("SELECT display,nick,version FROM chat_labels WHERE side=?",side).toArray()[0];
+    const peer = this.db.exec("SELECT display FROM chat_labels WHERE side!=?",side).toArray()[0];
+    return {mine:self?.display, nick:self?.nick, version:self?.version || 0, other:peer?.display};
+  }
+
   // A notification can confirm delivery, but never mark a message read.
   // Only the two members may receive even this limited unread summary.
-  inbox(user,through,activity = false) {
+  inbox(user,through,activity = false,receivedAt = 0) {
     if (!this.exists()) return null;
     const room = this.db.exec("SELECT creator,partner,lastId,expires FROM room").toArray()[0];
     if (!room || !user || room.expires <= Date.now()) return null;
     const sender = user === room.creator ? "guest" : user === room.partner ? "owner" : null;
     if (!sender) return null;
+    const visible = this.exists("hidden_posts") ?
+      " AND NOT EXISTS (SELECT 1 FROM hidden_posts h WHERE h.post=p.id AND h.side!=?)" : "";
+    const args = visible ? [sender,sender] : [sender];
     if (activity) {
       // A read-only count of their unread posts, plus the latest remaining
       // message from either side. Consumed and removed posts are tombstones.
       const receipts = this.exists("receipts");
-      return this.db.exec(`
+      const totals = this.db.exec(`
         SELECT COUNT(CASE WHEN p.author=? ${receipts ? "AND COALESCE(r.state,0)<2" : ""} THEN 1 END) AS unread,
                MAX(p.at) AS lastAt
         FROM posts p ${receipts ? "LEFT JOIN receipts r ON r.post=p.id" : ""}
-        WHERE p.kind!='gone'`,sender).one();
+        WHERE p.kind!='gone'${visible}`,...args).one();
+      return {...totals,labels:this.labelsFor(user === room.creator ? "owner" : "guest")};
+    }
+    if (receivedAt) {
+      // The device received the push. Confirm only the incoming messages
+      // covered by that signal. A read still requires a visible conversation.
+      through = this.db.exec("SELECT MAX(id) AS latest FROM posts WHERE author=? AND at<=? AND kind!='gone'",sender,receivedAt).one().latest || 0;
     }
     if (through > 0 && through <= room.lastId) {
       this.ensureReceipts();
@@ -356,8 +377,8 @@ export class LetterRoom extends DurableObject {
     }
     const summary = this.exists("receipts") ?
       this.db.exec(`SELECT COUNT(*) AS count,MAX(p.id) AS latest,MAX(p.at) AS at FROM posts p
-        LEFT JOIN receipts r ON r.post=p.id WHERE p.author=? AND COALESCE(r.state,0)<2`,sender).one() :
-      this.db.exec("SELECT COUNT(*) AS count,MAX(id) AS latest,MAX(at) AS at FROM posts WHERE author=?",sender).one();
+        LEFT JOIN receipts r ON r.post=p.id WHERE p.author=? AND COALESCE(r.state,0)<2${visible}`,...args).one() :
+      this.db.exec("SELECT COUNT(*) AS count,MAX(id) AS latest,MAX(at) AS at FROM posts p WHERE author=?"+visible,...args).one();
     return summary.count ? summary : null;
   }
 
@@ -455,7 +476,8 @@ export class LetterRoom extends DurableObject {
       const resumeUntil = room.owner && !grant && validKey(body.remember) ? now + 86400000 : null;
       if (resumeUntil) this.grant(body.remember,"tab",user,side,resumeUntil);
       if (joining) await this.env.PROFILES.getByName(user).store(this.ctx.id.toString(),body.bookmark);
-      return reply({intro, names, side, chat: !!room.owner, once: !!room.onceOnly,resumeUntil,lastId:room.lastId});
+      return reply({intro, names, side, labels:room.owner ? this.labelsFor(side) : undefined,
+        chat: !!room.owner, once: !!room.onceOnly,resumeUntil,lastId:room.lastId});
     }
     if (!room.owner) return fail(403);
 
@@ -465,6 +487,21 @@ export class LetterRoom extends DurableObject {
       if (typeof body.box !== "string" || !/^[A-Za-z0-9_-]{39,256}$/.test(body.box)) return fail(400);
       await this.env.PROFILES.getByName(user).saveName(this.ctx.id.toString(),body.box);
       return reply({ok:true});
+    }
+
+    if (action === "chat-labels") {
+      const {mine,nick,version} = body;
+      const valid = value => typeof value === "string" && /^[A-Za-z0-9_-]{38,256}$/.test(value);
+      if ((mine === undefined && nick === undefined) || (mine !== undefined && !valid(mine)) ||
+          (nick !== undefined && nick !== null && !valid(nick)) || !Number.isSafeInteger(version)) return fail(400);
+      const old = this.labelsFor(side);
+      if ((old?.version || 0) !== version) return fail(409);
+      this.db.exec("CREATE TABLE IF NOT EXISTS chat_labels (side TEXT PRIMARY KEY,display TEXT,nick TEXT,version INTEGER)");
+      this.db.exec("INSERT OR REPLACE INTO chat_labels VALUES(?,?,?,?)", side, mine ?? old?.mine ?? null,
+        nick === undefined ? old?.nick ?? null : nick, version+1);
+      this.notify();
+      this.refreshLists(user,mine ? (side === "owner" ? room.partner : room.creator) : null);
+      return reply({labels:this.labelsFor(side)});
     }
 
     if (action === "change-code") {
@@ -520,6 +557,45 @@ export class LetterRoom extends DurableObject {
       }
       return reply({ok:true});
     }
+    if (action === "edit" || action === "delete") {
+      if (!Number.isSafeInteger(body.id) || body.id < 1) return fail(400);
+      const post = this.db.exec("SELECT id,kind,duration,author,length(box) AS size FROM posts WHERE id=? AND kind!='gone'",body.id).toArray()[0];
+      if (!post) return fail(404);
+      if (action === "delete" && body.scope === "me") {
+        this.db.exec("CREATE TABLE IF NOT EXISTS hidden_posts (side TEXT,post INTEGER,PRIMARY KEY(side,post))");
+        this.db.exec("INSERT OR IGNORE INTO hidden_posts VALUES(?,?)",side,post.id);
+        this.notify();
+        this.refreshLists(user);
+        return reply({ok:true});
+      }
+      if (post.author !== side) return fail(403);
+      if (action === "edit") {
+        if (post.kind !== "text" || post.duration) return fail(403);
+        if (typeof body.box !== "string" || !/^[A-Za-z0-9_-]{39,14000}$/.test(body.box)) return fail(400);
+        const difference = body.box.length - post.size;
+        if (room.bytes + difference > maxRoom) return fail(507);
+        this.db.exec("CREATE TABLE IF NOT EXISTS edits (seq INTEGER PRIMARY KEY AUTOINCREMENT,post INTEGER UNIQUE)");
+        const prior = this.db.exec("SELECT seq FROM edits WHERE post=?",post.id).toArray()[0]?.seq || 0;
+        if (body.version !== prior) return fail(409);
+        this.ctx.storage.transactionSync(() => {
+          this.db.exec("UPDATE posts SET box=? WHERE id=?",body.box,post.id);
+          this.db.exec("INSERT OR REPLACE INTO edits(post) VALUES(?)",post.id);
+          this.db.exec("UPDATE room SET bytes=bytes+?",difference);
+        });
+      } else {
+        if (body.scope !== "everyone") return fail(400);
+        if (post.kind !== "text") return this.removeMedia(room,[post.id]);
+        this.ctx.storage.transactionSync(() => {
+          this.db.exec("UPDATE posts SET box=NULL,kind='gone',author=NULL,duration=0 WHERE id=?",post.id);
+          for (const table of ["receipts","replies","edits","hidden_posts"]) if (this.exists(table))
+            this.db.exec("DELETE FROM "+table+" WHERE post=?",post.id);
+          this.db.exec("UPDATE room SET bytes=bytes-?,revision=revision+1",post.size);
+        });
+        this.refreshLists(room.creator,room.partner);
+      }
+      this.notify();
+      return reply({ok:true});
+    }
     if (action === "sync") {
       const {after} = body;
       if (!Number.isSafeInteger(after) || after < 0) return fail(400);
@@ -530,6 +606,12 @@ export class LetterRoom extends DurableObject {
       for (const post of posts) {
         if (post.kind === "video") post.size = this.db.exec("SELECT size FROM videos WHERE post=?",post.id).one().size;
       }
+      // A timed attachment never exposes its caption or waveform until claimed.
+      if (posts.length && this.exists("media_details")) {
+        const rows = this.db.exec("SELECT d.post,d.box FROM media_details d JOIN posts p ON p.id=d.post WHERE d.post>? AND d.post<=? AND p.duration=0",after,posts.at(-1).id).toArray();
+        const details = new Map(rows.map(row=>[row.post,row.box]));
+        for (const post of posts) if (details.has(post.id)) post.detail = details.get(post.id);
+      }
       if (posts.length && this.exists("replies")) {
         const parents = this.db.exec("SELECT post,parent FROM replies WHERE post>? AND post<=?",after,posts.at(-1).id).toArray();
         const refs = new Map(parents.map(row => [row.post,row.parent]));
@@ -539,6 +621,20 @@ export class LetterRoom extends DurableObject {
       }
       const gone = !after || body.revision === room.revision ? [] :
         this.db.exec("SELECT id FROM posts WHERE kind='gone' AND id<=?",after).toArray().map(p => p.id);
+      const hidden = this.exists("hidden_posts") ? new Set(this.db.exec(
+        "SELECT post FROM hidden_posts WHERE side=?",side).toArray().map(row=>row.post)) : null;
+      if (hidden) {
+        for (const id of hidden) if (id<=after) gone.push(id);
+        for (let i=0; i<posts.length; i++) if (hidden.has(posts[i].id)) posts[i] = {kind:"gone",id:posts[i].id};
+      }
+      let edits = [], editCursor = Number.isSafeInteger(body.editCursor) ? body.editCursor : 0;
+      if (this.exists("edits")) {
+        const changes = this.db.exec("SELECT e.seq,p.id,p.author,p.box FROM edits e JOIN posts p ON p.id=e.post WHERE e.seq>? AND p.id<=? ORDER BY e.seq LIMIT 25",editCursor,after).toArray();
+        editCursor = changes.at(-1)?.seq || editCursor;
+        edits = changes.filter(change=>!hidden?.has(change.id));
+        const versions = new Map(this.db.exec("SELECT post,seq FROM edits WHERE post>? AND post<=?",after,posts.at(-1)?.id || after).toArray().map(e=>[e.post,e.seq]));
+        for (const post of posts) if (versions.has(post.id)) post.edited = versions.get(post.id);
+      }
       // Include prior posts whose receipt changed since the last sync, plus
       // the current page. This also restores ticks after unlocking again.
       const cursor = Number.isSafeInteger(body.cursor) && body.cursor > 0 ? body.cursor : 0;
@@ -546,7 +642,7 @@ export class LetterRoom extends DurableObject {
         SELECT r.seq,r.post,r.state FROM receipts r JOIN posts p ON p.id=r.post
         WHERE (r.seq>? AND p.id<=?) OR (p.id>? AND p.id<=?) ORDER BY r.seq`,
         cursor,after,after,posts.at(-1)?.id || after).toArray() : [];
-      return reply({posts,receipts, lastId: room.lastId, revision:room.revision, gone, mediaLeft:mediaLeft(room.bytes)});
+      return reply({posts,receipts,labels:this.labelsFor(side),edits,editCursor,lastId:room.lastId, revision:room.revision, gone, mediaLeft:mediaLeft(room.bytes)});
     }
     if (action === "video-start") return this.startVideo(body.size,side,room,now);
     if (action === "video-put") {
@@ -571,8 +667,12 @@ export class LetterRoom extends DurableObject {
         this.db.exec("DELETE FROM replies WHERE post=?",post.id);
       }
       if (post.kind === "video") this.removeVideo(this.db.exec("SELECT * FROM videos WHERE post=?",body.id).one());
+      if (this.exists("media_details")) {
+        post.detail = this.db.exec("SELECT box FROM media_details WHERE post=?",post.id).toArray()[0]?.box;
+        if (post.detail) this.db.exec("DELETE FROM media_details WHERE post=?",post.id);
+      }
       this.db.exec("UPDATE posts SET box=NULL, kind='gone', author=NULL, duration=0 WHERE id=?",body.id);
-      this.db.exec("UPDATE room SET revision=revision+1, bytes=bytes-?",post.box.length);
+      this.db.exec("UPDATE room SET revision=revision+1, bytes=bytes-?",post.box.length + (post.detail?.length || 0));
       this.notify();
       this.refreshLists(room.creator,room.partner);
       return reply(post);
@@ -588,14 +688,17 @@ export class LetterRoom extends DurableObject {
       return !post.duration && ["voice","image"].includes(post.kind) ? reply({box:post.box}) : fail(404);
     }
     if (action !== "send") return fail(400);
-    const {kind, box, duration} = body;
+    const {kind, box, duration, detail} = body;
+    if (detail != null && (kind === "text" || typeof detail !== "string" ||
+        detail.length < 39 || detail.length > 2400 || /[^a-zA-Z0-9_-]/.test(detail))) return fail(400);
     if (![0,5,10,30,60].includes(duration)) return fail(400);
     if (!["text","image","voice","video"].includes(kind) || typeof box !== "string" ||
         box.length < 40 || box.length > (kind === "video" ? 512 : kind === "text" ? 14000 : 1740000) ||
         /[^a-zA-Z0-9_-]/.test(box)) return fail(400);
     if (full(room)) return fail(507);
-    if (kind !== "text" && box.length > mediaLeft(room.bytes)) return mediaFull(room.bytes);
-    if (room.bytes + box.length > maxRoom) return fail(507);
+    const bytes = box.length + (detail?.length || 0);
+    if (kind !== "text" && bytes > mediaLeft(room.bytes)) return mediaFull(room.bytes);
+    if (room.bytes + bytes > maxRoom) return fail(507);
     const parent = body.replyTo;
     if (parent != null && (!Number.isSafeInteger(parent) ||
         !this.db.exec("SELECT 1 FROM posts WHERE id=? AND kind!='gone' AND duration=0",parent).toArray().length)) return fail(422);
@@ -612,20 +715,35 @@ export class LetterRoom extends DurableObject {
       this.db.exec("CREATE TABLE IF NOT EXISTS replies (post INTEGER PRIMARY KEY, parent INTEGER)");
       this.db.exec("INSERT INTO replies VALUES(?,?)",id,parent);
     }
+    if (detail) {
+      this.db.exec("CREATE TABLE IF NOT EXISTS media_details (post INTEGER PRIMARY KEY, box TEXT)");
+      this.db.exec("INSERT INTO media_details VALUES(?,?)",id,detail);
+    }
     this.db.exec("INSERT INTO posts VALUES(?,?,?,?,?,?)",id, side, kind, now, box, duration);
-    this.db.exec("UPDATE room SET expires=?, bytes=bytes+?, lastId=?",now + lifetime,box.length,id);
+    this.db.exec("UPDATE room SET expires=?, bytes=bytes+?, lastId=?",now + lifetime,bytes,id);
     this.notify(false,side,id);
     const receiver = side === "owner" ? room.partner : room.creator;
     this.refreshLists(user);
-    const visible = this.ctx.getWebSockets(side === "owner" ? "guest" : "owner")
-      .some(s => s.readyState === 1 && s.deserializeAttachment()?.visible);
-    if (receiver && !visible && this.env.FCM_SENDER) {
-      // Push is best effort. A provider outage must never roll back a post.
-      this.ctx.waitUntil(this.env.PROFILES.getByName(receiver)
-        .alert(this.ctx.id.toString(),now).catch(() => {}));
-    } else this.refreshLists(receiver);
+    // Closing a phone can leave a stale "visible" socket. Never let that
+    // silence another device. Wake tray/list subscribers independently of FCM.
+    this.refreshLists(receiver);
+    if (receiver && this.env.FCM_SENDER) {
+      const visible = this.ctx.getWebSockets(side === "owner" ? "guest" : "owner")
+        .some(s => s.readyState === 1 && s.deserializeAttachment()?.visible);
+      this.ctx.waitUntil(this.alertIfUnseen(receiver,id,now,visible).catch(() => {}));
+    }
     // The original alarm checks the updated expiry before removing anything.
     return reply({id});
+  }
+
+  async alertIfUnseen(receiver,id,at,visible) {
+    // Give an open conversation time to acknowledge the message. Only a
+    // real read, removal or room closure suppresses a pending notification.
+    if (visible) await new Promise(resolve => setTimeout(resolve,1800));
+    if (!this.exists("room") || !this.db.exec("SELECT 1 FROM room WHERE expires>?",Date.now()).toArray().length ||
+        !this.db.exec("SELECT 1 FROM posts WHERE id=? AND kind!='gone'",id).toArray().length ||
+        (this.exists("receipts") && this.db.exec("SELECT 1 FROM receipts WHERE post=? AND state=2",id).toArray().length)) return;
+    await this.env.PROFILES.getByName(receiver).alert(this.ctx.id.toString(),at);
   }
 }
 
@@ -715,7 +833,6 @@ export class Profile extends DurableObject {
   }
 
   async alert(room,at) {
-    this.listChanged();
     if (!this.hasDevices() || !this.db.exec("SELECT 1 FROM shelf WHERE room=?",room).toArray().length) return;
     const devices = this.db.exec("SELECT binding,token FROM devices").toArray();
     if (!devices.length) return;
@@ -747,6 +864,8 @@ export class Profile extends DurableObject {
   }
 
   list(offset = null) {
+    // The final live refresh can arrive while an empty profile is being deleted.
+    if (!this.db.exec("SELECT 1 FROM sqlite_master WHERE name='shelf'").toArray().length) return [];
     const query = this.hasNames()
       ? "SELECT shelf.room,entry,added,box AS nameBox FROM shelf LEFT JOIN shelf_names USING(room)"
       : "SELECT room,entry,added FROM shelf";

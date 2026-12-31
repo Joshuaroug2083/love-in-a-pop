@@ -1,5 +1,5 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-  <Package Name="Love in a Pop" Manufacturer="Love in a Pop" Version="1.0.0"
+  <Package Name="Love in a Pop" Manufacturer="Love in a Pop" Version="1.0.1"
            UpgradeCode="840A02F0-709A-4A73-BC20-48FF3CBDEF8A" Scope="perUser" InstallerVersion="500">
     <MajorUpgrade Schedule="afterInstallExecute" DowngradeErrorMessage="A newer version of Love in a Pop is already installed."/>
     <MediaTemplate EmbedCab="yes" CompressionLevel="high"/>

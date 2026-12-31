@@ -1,0 +1,34 @@
+Love in a Pop • Artwork and spelling
+
+Everyday and Flirty sticker illustrations by OpenMoji, the open-source emoji and icon project (OpenMoji 17.0.0).
+https://openmoji.org/ • https://github.com/hfg-gmuend/openmoji
+Licensed under CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.0/
+The selected SVGs were collected as symbols with local identifiers. Artwork in these two packs and adaptations of it remain under CC BY-SA 4.0.
+
+Sweet and After dark illustrations from Twemoji, copyright Twitter, Inc. and other contributors.
+https://github.com/jdecked/twemoji • https://creativecommons.org/licenses/by/4.0/
+Twemoji art is licensed under CC BY 4.0. Selected icons from @twemoji/svg 15.0.0 have been collected as symbols with local identifiers. See twemoji-svg-LICENSE.txt.
+Text captions and pack arrangement by Love in a Pop.
+
+English spelling uses nspell 2.1.5 with is-buffer, and the en_US word list from dictionary-en 4.0.0.
+https://github.com/wooorm/nspell • https://github.com/wooorm/dictionaries
+See nspell-LICENSE.txt, is-buffer-LICENSE.txt and dictionary-LICENSE.txt.
+The library is bundled using esbuild with --bundle --minify --format=iife --global-name=NSpell.
+
+Kisses sticker pack
+Openverse catalog images under CC0, https://creativecommons.org/publicdomain/zero/1.0/
+closer · Couple Kissing · Nathan Walker · https://stocksnap.io/photo/couple-kissing-JRTQVF9EQC · https://openverse.org/image/36ec793a-a539-41fa-89f3-9cbf154931fd
+coffee · Couple Kissing · Nathan Walker · https://stocksnap.io/photo/couple-kissing-UG86T8KW5X · https://openverse.org/image/7a8d8529-1821-44db-aaed-f8540f0f3f64
+starlight · Couple Kissing · Greg Rakozy · https://stocksnap.io/photo/couple-kissing-JQBY35SC9K · https://openverse.org/image/ee4cc3a4-086f-469e-96e2-525033ce6493
+slowly · Couple kissing black and white · rawpixel · https://www.rawpixel.com/image/11728512/image-face-person-book · https://openverse.org/image/fd2f34d0-8253-4fa4-bbd1-524a55159ef2
+Public domain paintings, unchanged reproductions from Wikimedia Commons
+midnight · Henri de Toulouse-Lautrec, The Kiss, 1892 · https://commons.wikimedia.org/wiki/File:Toulouse_Lautrec_The_Kiss.jpg
+gold · Gustav Klimt, The Kiss, 1907–08 · https://commons.wikimedia.org/wiki/File:The_Kiss_-_Gustav_Klimt_-_Google_Cultural_Institute.jpg
+goodnight · Henri de Toulouse-Lautrec, In Bed, 1893 · https://commons.wikimedia.org/wiki/File:Lautrec_in_bed_1893.jpg
+always · Francesco Hayez, The Kiss, 1859 · https://commons.wikimedia.org/wiki/File:El_Beso_%28Pinacoteca_de_Brera%2C_Mil%C3%A1n%2C_1859%29.jpg
+window · Edvard Munch, Kiss by the Window, 1892 · https://commons.wikimedia.org/wiki/File:Edvard_Munch_-_Kiss_by_the_window_%281892%29.jpg
+
+Typing sound effects by Kenney, Interface Sounds 1.0, Creative Commons Zero (CC0).
+https://kenney.nl/assets/interface-sounds · https://opengameart.org/content/interface-sounds
+https://creativecommons.org/publicdomain/zero/1.0/
+Original files in typing/ · click_001, tick_002, switch_001, drop_002, glass_005, pluck_001.

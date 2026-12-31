@@ -14,7 +14,7 @@ Choose **Copy link**, paste into a private conversation and send. Communicate th
 
 ## Windows
 
-[Download Love in a Pop for Windows](https://joshuaroug2083.github.io/love-in-a-pop/downloads/Love-in-a-Pop.msi?v=1.0.0) · [Open in a browser](https://love-in-a-pop.joshuaredeem.workers.dev/#app)
+[Download Love in a Pop for Windows](https://joshuaroug2083.github.io/love-in-a-pop/downloads/Love-in-a-Pop.msi?v=1.0.1) · [Open in a browser](https://love-in-a-pop.joshuaredeem.workers.dev/#app)
 
 Open the MSI on Windows 10 or 11 x64 with .NET Framework 4.8 and WebView2 Runtime. It installs for the current user and adds desktop and Start menu shortcuts. The MSI is unsigned. Open the pink heart, choose **My chats** and sign in with your Android username and password. Use the same shared code. For a new chat, choose **Paste an invitation** and press Ctrl+V. In a chat, Enter sends and Shift+Enter adds a line.
 
@@ -42,6 +42,14 @@ Builds through 1.2.0 share the same unversioned Android bridge. The hosted app o
 
 The Android code screen uses the chat selected by a notification, the last available chat or the account’s only chat. If several chats are possible, choose one explicitly. Only that chat checks the shared code. **My chats** always opens the list.
 
+## Chat settings
+
+[Open the web app](https://love-in-a-pop.joshuaredeem.workers.dev/#app) for the same code screen as Android and Windows. The public Pages address remains the download and letter landing page.
+
+Open the three dots at the top and choose **Chat settings**. Choose the display name the other person sees in that conversation or choose Anonymous. A private nickname takes priority for your own chat list and conversation. Clearing it restores their chosen name. Display names use a key derived from the invitation salt in the encrypted bookmark. Private nicknames use a separate room-specific key derived from your account. A browser tab can restore that one nickname key wrapped under the chat key. Neither setting changes the original letter, username or shared code. View-once posts remain anonymous.
+
+Typing taps run locally from the presence indicator. Switch them off in Chat settings or mute both sounds with Sound. Browser alerts need permission and an open, running tab. On Android 1.2.3 or later, **Check Android notifications** refreshes registration and opens the notification controls. A background alert confirms delivery independently of the periodic inbox job. A stale open connection cannot suppress a push indefinitely.
+
 ## Use a chat
 
 Sign in through **My chats** to return. The person who created the thread can copy the invite again. Each participant needs the shared code to unlock the thread. There is no email, password reset or code recovery. Choose **Change code** under the other person’s name to change the phrase for both participants. Agree on it outside the chat first. The app checks the old code and asks for the replacement twice. Both people need the new code to reopen the conversation. Either participant can choose **End chat** and confirm to remove it from both accounts. An account with no chats can be deleted from **My chats**.
@@ -56,15 +64,23 @@ In **My chats** and inside the conversation, the creator sees the recipient name
 
 **Typing…** and **Recording voice note…** are temporary activity signals. Drafts and recordings stay local until sent. One tick means sent, two muted ticks mean the other device received the message or a private notification update, and two pink ticks mean the message appeared in the visible chat. This does not confirm playback. View-once posts disappear when opened.
 
-Swipe right or tap **Reply** on a regular message or attachment. Tap the quote in a reply to find the original. View-once messages cannot be quoted. A reply references the original by ID, so removing an attachment removes its preview too.
+Swipe right or tap the curved arrow on a regular message or attachment. Tap the quote in a reply to find the original. View-once messages cannot be quoted. A reply references the original by ID, so removing an attachment removes its preview too.
 
 Incoming messages play a short double pop while the chat is open and audio is allowed. Tap **Sound** to mute. Tap **Muted** to preview the sound and turn it back on. Only the preference is stored across sessions. Closed tabs receive no alerts.
 
-Tap **Media** (the picture icon) for a photo or a video up to **30 MB** (30,000,000 bytes). Preview it, then tap the pink arrow to send or **Discard** to choose again. Videos keep their original size and sound. Tap **Play video** to download a clip. Playback depends on both browsers supporting the format. MP4 with H.264 is a good choice. The browser reduces photos to JPEG. You can also send text or record a voice note of up to 60 seconds.
+Tap the picture icon for a photo or a video up to **30 MB** (30,000,000 bytes). Preview it and add a caption of up to 500 characters. Tap the arrow to send or the trash can to choose again. View-once captions are released with their attachment and removed with it. Videos keep their original size and sound. Tap **Play video** to download a clip. Playback depends on both browsers supporting the format. MP4 with H.264 is a good choice. The browser reduces photos to JPEG. Tap the timer to choose a view-once duration.
+
+Tap the microphone to start a voice note of up to 60 seconds. Pause and resume, stop to preview, discard with the trash can, or send directly. Holding the microphone lets you release to send, slide left to cancel or slide up for hands-free recording. The waveform is measured on the recording device, encrypted and loaded with the message. Playback supports seeking and 1×, 1.5× and 2× speed.
+
+Open the smiley face for emoji and five sticker packs, including **Kisses**. English spelling suggestions use a local dictionary, and automatic corrections offer Undo. Change these options in **Chat settings**. Artwork, typing effects and dictionary attribution are in [credits](vendor/credits.txt).
+
+The typing sound starts on **Soft taps**. Open **Chat settings**, choose a sound and tap **Preview** to listen. Six additional CC0 effects from Kenney are bundled with the app. The selection saves on this device. Windows 1.0.1 keeps this setting, the mute switches and spelling preferences when the private window closes.
+
+Use a message’s three dots to edit your own regular text or delete your own post for everyone. Delete for me hides a message on your account without freeing shared space. A device that already viewed it may have a copy.
 
 Both participants share **512 MiB per chat**. New attachments can use the first 496 MiB, leaving 16 MiB for text. An empty chat fits 17 videos of 30 MB each. Other messages and unfinished uploads take up space too. Opening a view-once attachment frees its space. A chat has a separate limit of 1,500 active posts and expires after 30 days without a new message.
 
-To free space, either person can tap **Storage** at the top of a chat. Files appear largest first. Pick photos, videos or voice notes, or tap **Select all**. Tap **Remove selected**, check the total, then tap **Remove**. Cancel to keep everything. Checking the list does not open view-once files.
+To free space, either person can open the three dots at the top of a chat and select **Storage**. Files appear largest first. Pick photos, videos or voice notes, or tap **Select all**. Tap **Remove selected**, check the total, then tap **Remove**. Cancel to keep everything. Checking the list does not open view-once files.
 
 Removal is permanent for both people in the app. It frees storage and post slots. Text, the opening letter and files outside the selection stay in the chat. The other person sees the change on the next sync. Copies saved outside the app are unaffected.
 

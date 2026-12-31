@@ -61,7 +61,7 @@ function createReplies({stream,input,canReply}) {
       bubble.classList.remove("swiping");
     };
     bubble.onpointerdown = e => {
-      if (!e.isPrimary || e.pointerType === "mouse" || e.target.closest("audio,video")) return;
+      if (!e.isPrimary || e.pointerType === "mouse" || e.target.closest("audio,video,.voice-player")) return;
       from = {x:e.clientX,y:e.clientY};
     };
     bubble.onpointermove = e => {
@@ -88,6 +88,21 @@ function createReplies({stream,input,canReply}) {
 
   return {
     get id() { return selected; },
+    start,
+    edit(id,body) {
+      const item = originals.get(id);
+      if (!item) return;
+      item.summary = body.replace(/\s+/g," ").trim().slice(0,160);
+      for (const node of stream.querySelectorAll('[data-ref="' + id + '"]')) fill(node,id);
+      if (selected === id) fill(text,id,true);
+      if (Number(once.dataset.ref) === id) fill(once,id);
+    },
+    rename(name) {
+      for (const item of originals.values()) if (!item.mine) item.peerName = name;
+      for (const node of stream.querySelectorAll("[data-ref]")) fill(node,Number(node.dataset.ref));
+      if (selected) fill(text,selected,true);
+      if (once.dataset.ref) fill(once,Number(once.dataset.ref));
+    },
     reset,
     decorate(bubble,post,mine,body,time,peerName) {
       if (post.duration) return;
@@ -106,7 +121,14 @@ function createReplies({stream,input,canReply}) {
       const button = document.createElement("button");
       button.className = "reply";
       button.type = "button";
-      button.textContent = "↩ Reply";
+      button.setAttribute("aria-label","Reply");
+      const icon = document.createElementNS("http://www.w3.org/2000/svg","svg");
+      icon.setAttribute("viewBox","0 0 24 24");
+      icon.setAttribute("aria-hidden","true");
+      const path = document.createElementNS(icon.namespaceURI,"path");
+      path.setAttribute("d","m9 5-6 6 6 6M4 11h9q7 0 8 8");
+      icon.append(path);
+      button.append(icon);
       button.title = "Reply to this message";
       button.onclick = () => start(post.id);
       footer.append(button,time);
@@ -115,6 +137,7 @@ function createReplies({stream,input,canReply}) {
     },
     forViewer(id) {
       once.hidden = !id;
+      once.dataset.ref = id || "";
       if (id) fill(once,id);
       else once.replaceChildren();
     },

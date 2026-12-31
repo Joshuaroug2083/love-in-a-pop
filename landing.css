@@ -39,6 +39,7 @@ h1 span{color:#ff5681}
 .primary svg{width:23px;height:23px;stroke:currentColor;stroke-width:2.25;fill:none;stroke-linecap:round;stroke-linejoin:round}
 .fine{font-size:14px;margin:18px 0 22px}
 .how{font-size:17px}
+.help-link{display:block;margin-top:10px;font-size:15px}
 .art{position:relative;display:grid;place-items:center}
 .device{
   width:260px;border:6px solid #912244;outline:3px solid white;border-radius:40px;padding:15px 13px 24px;

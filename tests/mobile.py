@@ -13,6 +13,7 @@ expected="You’re my favorite person to do nothing with. 💖"
 errors=[]
 exposures=[]
 def clicked(p,key):
+    if key in ('#sound','#storage','#end','#change-code','#chat-settings'): p.click('#chat-more')
     p.locator(key).click()
 def privacy(req):
     if '/api/' not in req.url:return
@@ -22,7 +23,7 @@ def privacy(req):
 def trace(p):
     p.add_init_script("""window.alertsPlayed=0;
         const play=AudioBufferSourceNode.prototype.start;
-        AudioBufferSourceNode.prototype.start=function(...args){window.alertsPlayed++;return play.apply(this,args)};
+        AudioBufferSourceNode.prototype.start=function(...args){if(this.buffer.duration>.1)window.alertsPlayed++;return play.apply(this,args)};
     """)
     p.on("pageerror",lambda e: errors.append(str(e)))
     p.on("request",privacy)
@@ -110,7 +111,12 @@ def native(p):
         if (op==='clear') localStorage.removeItem('mock');
         if (op==='save') localStorage.mock=JSON.stringify(fields);
         if (op==='last') localStorage.mock=JSON.stringify({...JSON.parse(localStorage.mock),last:fields.room});
-        queueMicrotask(()=>LoveDevice.onmessage({data:JSON.stringify({seq,ok:true,versionCode:4,profile:JSON.parse(localStorage.mock||'{}')})}));
+        if(op==='read' && localStorage.retryRead) {
+            delete localStorage.retryRead;
+            queueMicrotask(()=>LoveDevice.onmessage({data:JSON.stringify({seq,ok:false})}));
+            return;
+        }
+        queueMicrotask(()=>LoveDevice.onmessage({data:JSON.stringify({seq,ok:true,versionCode:Number(localStorage.build||5),profile:JSON.parse(localStorage.mock||'{}')})}));
     }}""")
 
 with sync_playwright() as engine:
@@ -175,7 +181,7 @@ with sync_playwright() as engine:
         a.wait_for_timeout(650)
         clicked(a,'#record')
         expect(g.locator('#connection')).to_have_text('Online')
-        waitFor(a,'#sample audio')
+        waitFor(a,'#sample .voice-player')
         clicked(a,'#discard')
         print('Typing expiry and voice activity passed',flush=True)
         # Hold the receiving chat behind a modal, and disconnect it first.
@@ -185,12 +191,16 @@ with sync_playwright() as engine:
         tick=a.locator('.sent .receipt').first
         expect(tick).to_have_attribute('aria-label','Sent')
         account=g.evaluate("JSON.parse(localStorage.mock)")
-        def inbox(delivered=None):
-            response=g.request.post(base+'api/inbox',headers={'Origin':base.rstrip('/'),'X-User':account['id'],'X-Login':account['login'],'Content-Type':'application/json'},data={'offset':0,'delivered':delivered})
+        def inbox(delivered=None,received=None):
+            response=g.request.post(base+'api/inbox',headers={'Origin':base.rstrip('/'),'X-User':account['id'],'X-Login':account['login'],'Content-Type':'application/json'},data={'offset':0,'delivered':delivered,'receivedAt':received})
             assert response.status==200,response.status
             return response.json()['items']
         items=inbox()
         assert len(items)==1 and set(items[0])=={'room','count','at','latest'} and items[0]['count']==1
+        inbox(received=items[0]['at']-1)
+        expect(tick).to_have_attribute('aria-label','Sent')
+        inbox(received=items[0]['at'])
+        expect(tick).to_have_attribute('aria-label','Delivered')
         inbox({items[0]['room']:items[0]['latest']})
         expect(tick).to_have_attribute('aria-label','Delivered')
         print('Background check returned metadata only and confirmed delivery',flush=True)
@@ -213,6 +223,17 @@ with sync_playwright() as engine:
         saved=g.evaluate("JSON.parse(localStorage.mock)")
         assert set(saved)=={'id','nickname','login','bookmarkKey','last'}
         assert all(value not in str(saved) for value in [password,phrase,url])
+        # Simulate an in-place Android upgrade, one failed profile read, then
+        # a transient account check failure. Neither should erase the profile.
+        g.evaluate("localStorage.build='6';localStorage.retryRead='yes';history.replaceState(null,'','/#app')")
+        g.route('**/api/list',lambda route:route.fulfill(status=401,json={"error":401}),times=1)
+        g.reload()
+        expect(g.locator('#gate-status')).to_contain_text('verify your account')
+        expect(g.locator('#account')).to_be_hidden()
+        assert g.evaluate("JSON.parse(localStorage.mock)")==saved
+        open_code(g,phrase)
+        expect(g.locator('#thread')).to_be_visible()
+        print("Simulated in-place update, failed first profile read and retry without signing in passed",flush=True)
         # A remembered account from an earlier installation may have no last room.
         g.evaluate("()=>{const m=JSON.parse(localStorage.mock);delete m.last;localStorage.mock=JSON.stringify(m)}")
         with g.expect_navigation():
@@ -286,6 +307,7 @@ with sync_playwright() as engine:
         with g.expect_navigation():
             clicked(g,'#lock')
         waitFor(g,'#secret')
+        g.once('dialog',lambda d:d.accept())
         clicked(g,'#switch-account')
         waitFor(g,'#app-options')
         assert g.evaluate('!localStorage.mock')

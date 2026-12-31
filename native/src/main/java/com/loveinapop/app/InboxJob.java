@@ -67,10 +67,14 @@ public final class InboxJob extends JobService {
     }
 
     static JSONObject post(JSONObject account, String action, JSONObject data) throws Exception {
+        return post(account,action,data,15000);
+    }
+
+    static JSONObject post(JSONObject account, String action, JSONObject data, int timeout) throws Exception {
         HttpsURLConnection conn = (HttpsURLConnection) new URL(ORIGIN + "/api/" + action).openConnection();
         try {
-            conn.setConnectTimeout(15000);
-            conn.setReadTimeout(15000);
+            conn.setConnectTimeout(timeout);
+            conn.setReadTimeout(timeout);
             conn.setInstanceFollowRedirects(false);
             conn.setUseCaches(false);
             conn.setRequestMethod("POST");
@@ -93,8 +97,12 @@ public final class InboxJob extends JobService {
         AccountVault vault = new AccountVault(this);
         JSONObject account = vault.account();
         if (!account.has("login")) return;
-        try { PushService.register(this,vault,account); }
-        catch (Exception unavailable) { /* Keep the regular inbox check on devices without Play Services. */ }
+        // Confirm deliveries first, even if Google services are offline.
+        try { refreshInbox(vault,account); }
+        finally { PushService.register(this,vault,account); }
+    }
+
+    private void refreshInbox(AccountVault vault, JSONObject account) throws Exception {
         int count = 0;
         long newest = 0;
         String room = "";
@@ -117,9 +125,13 @@ public final class InboxJob extends JobService {
         }
         if (Thread.currentThread().isInterrupted()) return;
         NotificationManager manager = getSystemService(NotificationManager.class);
-        boolean changed = vault.updateInbox(account.getString("id"),room,newest,count);
-        if (count == 0) { manager.cancel(ID); return; }
-        if (changed) show(this);
+        synchronized (AccountVault.class) {
+            JSONObject current = vault.account();
+            if (!account.getString("binding").equals(current.optString("binding"))) return;
+            boolean changed = vault.updateInbox(account.getString("id"),room,newest,count);
+            if (count == 0 && current.optLong("notifiedAt") <= account.optLong("notifiedAt")) manager.cancel(ID);
+            if (changed) show(this);
+        }
     }
 
     static void show(Context context) {

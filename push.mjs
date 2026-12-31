@@ -44,7 +44,7 @@ export async function notifyDevices(secret,devices,at,retire) {
     // The per-installation binding is random and changes at sign-in. The
     // authenticated inbox request resolves the actual chat on the phone.
     const message = {token,data:{event:"chat",binding,at:String(at)},
-      android:{priority:"HIGH",ttl:"300s",collapse_key:"chat",restricted_package_name:"com.loveinapop.app"}};
+      android:{priority:"HIGH",ttl:"86400s",collapse_key:"chat",restricted_package_name:"com.loveinapop.app"}};
     const res = await fetch(url,{method:"POST",headers:{Authorization:"Bearer " + access,
       "Content-Type":"application/json"},redirect:"manual",signal:AbortSignal.timeout(6500),
       body:JSON.stringify({message})});

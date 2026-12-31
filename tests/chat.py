@@ -12,6 +12,7 @@ expected="You’re my favorite person to do nothing with. 💖"
 errors=[]
 exposures=[]
 def clicked(p,key):
+    if key in ('#sound','#storage','#end','#change-code','#chat-settings'): p.click('#chat-more')
     p.locator(key).click()
 def privacy(req):
     if '/api/' not in req.url:return
@@ -21,7 +22,7 @@ def privacy(req):
 def trace(p):
     p.add_init_script("""window.alertsPlayed=0;
         const play=AudioBufferSourceNode.prototype.start;
-        AudioBufferSourceNode.prototype.start=function(...args){window.alertsPlayed++;return play.apply(this,args)};
+        AudioBufferSourceNode.prototype.start=function(...args){if(this.buffer.duration>.1)window.alertsPlayed++;return play.apply(this,args)};
     """)
     p.on("pageerror",lambda e: errors.append(str(e)))
     p.on("request",privacy)
@@ -162,11 +163,13 @@ def video_tests(a,g,folder):
     expect(a.locator('#say')).to_be_enabled()
     choose_media(a,full)
     waitFor(a,'#sample video')
+    a.fill('#caption','Our big clip 💖')
     clicked(a,'#send-now')
     expect(a.locator('#sample video')).to_have_count(0,timeout=120000)
-    play=g.locator('.bubble:not(.sent) button:not(.reply):not(.quote)',has_text='Play video')
+    play=g.locator('.bubble:not(.sent) button:not(.reply):not(.quote):not(.message-menu):not(.voice-speed)',has_text='Play video')
     expect(play).to_be_visible(timeout=22000)
     expect(play).to_contain_text('30 MB')
+    expect(g.locator('.bubble .media-caption').last).to_have_text('Our big clip 💖')
     expect(g.locator('.bubble video')).to_have_count(0)
     play.click()
     playing(g,'.bubble video')
@@ -176,16 +179,19 @@ def video_tests(a,g,folder):
     g.select_option('#lifetime','5')
     choose_media(g,small)
     waitFor(g,'#sample video')
+    g.fill('#caption','Secret clip 💌')
     clicked(g,'#send-now')
-    once=a.locator('.bubble:not(.sent) button:not(.reply):not(.quote)',has_text='Open once')
+    once=a.locator('.bubble:not(.sent) button:not(.reply):not(.quote):not(.message-menu):not(.voice-speed)',has_text='Open once')
     expect(once).to_be_visible(timeout=22000)
     expect(once).to_contain_text('Video')
+    expect(a.locator('body')).not_to_contain_text('Secret clip 💌')
     once.click()
     playing(a,'#single video')
+    expect(a.locator('#single .media-caption')).to_have_text('Secret clip 💌')
     snap(a,'once-video')
     expect(a.locator('#disappearing')).to_be_hidden(timeout=8500)
     expect(a.locator('#single video')).to_have_count(0)
-    expect(g.locator('.bubble.sent button:not(.reply):not(.quote)',has_text='Sent · view once')).to_have_count(0,timeout=16000)
+    expect(g.locator('.bubble.sent button:not(.reply):not(.quote):not(.message-menu):not(.voice-speed)',has_text='Sent · view once')).to_have_count(0,timeout=16000)
     print('Timed video played and disappeared on both sides',flush=True)
 
 def live_tests(a,g):
@@ -260,7 +266,7 @@ def storage_tests(a,g):
             const modal=document.querySelector('#storage-dialog');
             const cta=document.querySelector('#review-remove');
             return modal.scrollWidth<=modal.clientWidth && cta.getBoundingClientRect().bottom<=innerHeight &&
-                [...document.querySelectorAll('#thread header button,#space-files label,#review-remove,#toggle-files')]
+                [...document.querySelectorAll('#thread header>button,#space-files label,#review-remove,#toggle-files')]
                     .every(el=>el.getBoundingClientRect().height>=44 && el.getBoundingClientRect().right<=innerWidth);
         }""")
         snap(g,'storage-'+str(width))
@@ -286,7 +292,7 @@ def storage_tests(a,g):
     for p in [a,g]:
         p.keyboard.press('Escape')
         expect(p.locator('#storage-dialog')).to_be_hidden()
-        expect(p.locator('#storage')).to_be_focused()
+        expect(p.locator('#chat-more')).to_be_focused()
         messages=['First test note','second reply']
         if 'windows' in sys.argv: messages.append('From the phone')
         messages.append('That clip')
@@ -379,15 +385,15 @@ with sync_playwright() as engine:
             print('Same account and sent history on PC and mobile passed',flush=True)
         a.select_option('#lifetime','5')
         post(a,'Open me only once')
-        waitFor(g,'.bubble:not(.sent) button:not(.reply):not(.quote)')
+        waitFor(g,'.bubble:not(.sent) button:not(.reply):not(.quote):not(.message-menu):not(.voice-speed)')
         expect(g.locator('.bubble:not(.sent) small').last).to_contain_text("Anonymous")
         snap(g,'chat-screen')
         assert 'Open me only once' not in g.locator('body').text_content()
-        clicked(g,'.bubble:not(.sent) button:not(.reply):not(.quote)')
+        clicked(g,'.bubble:not(.sent) button:not(.reply):not(.quote):not(.message-menu):not(.voice-speed)')
         expect(g.locator('#single')).to_have_text('Open me only once')
         snap(g,'disappear')
         expect(g.locator('#disappearing')).to_be_hidden(timeout=8500)
-        expect(a.locator('.bubble.sent button:not(.reply):not(.quote)')).to_have_count(0,timeout=16000)
+        expect(a.locator('.bubble.sent button:not(.reply):not(.quote):not(.message-menu):not(.voice-speed)')).to_have_count(0,timeout=16000)
         print('Two-way text and disappearing message passed',flush=True)
         with g.expect_file_chooser() as choose:
             clicked(g,'#attach')
@@ -399,10 +405,12 @@ with sync_playwright() as engine:
             clicked(g,'#attach')
         choose.value.set_files('preview.png')
         waitFor(g,'#sample img')
+        g.fill('#caption','A special photo 🌹')
         clicked(g,'#send-now')
-        waitFor(a,'.bubble:not(.sent) button:not(.reply):not(.quote)')
-        clicked(a,'.bubble:not(.sent) button:not(.reply):not(.quote)')
+        waitFor(a,'.bubble:not(.sent) button:not(.reply):not(.quote):not(.message-menu):not(.voice-speed)')
+        clicked(a,'.bubble:not(.sent) button:not(.reply):not(.quote):not(.message-menu):not(.voice-speed)')
         waitFor(a,'.bubble img')
+        expect(a.locator('.media-caption')).to_have_text('A special photo 🌹')
         expect(a.locator('.bubble img')).to_have_js_property('complete',True)
         assert a.locator('.bubble img').evaluate("el=>el.naturalWidth")>0
         print('Regular photo picker, discard and resend passed',flush=True)
@@ -411,28 +419,31 @@ with sync_playwright() as engine:
             clicked(a,'#attach')
         choose.value.set_files('preview.png')
         waitFor(a,'#sample img')
+        a.fill('#caption','A private caption')
         snap(a,'once-photo-preview')
         clicked(a,'#send-now')
-        waitFor(g,'.bubble:not(.sent) button:not(.reply):not(.quote)')
+        waitFor(g,'.bubble:not(.sent) button:not(.reply):not(.quote):not(.message-menu):not(.voice-speed)')
         expect(g.locator('.bubble:not(.sent) img')).to_have_count(0)
-        clicked(g,'.bubble:not(.sent) button:not(.reply):not(.quote)')
+        expect(g.locator('body')).not_to_contain_text('A private caption')
+        clicked(g,'.bubble:not(.sent) button:not(.reply):not(.quote):not(.message-menu):not(.voice-speed)')
         waitFor(g,'#single img')
+        expect(g.locator('#single .media-caption')).to_have_text('A private caption')
         expect(g.locator('#single img')).to_have_js_property('complete',True)
         assert g.locator('#single img').evaluate("img=>img.naturalWidth===1200")
         snap(g,'once-photo')
         expect(g.locator('#disappearing')).to_be_hidden(timeout=8500)
         expect(g.locator('#single img')).to_have_count(0)
-        expect(a.locator('.bubble.sent button:not(.reply):not(.quote)')).to_have_count(0,timeout=16000)
+        expect(g.locator('body')).not_to_contain_text('A private caption')
+        expect(a.locator('.bubble.sent button:not(.reply):not(.quote):not(.message-menu):not(.voice-speed)')).to_have_count(0,timeout=16000)
         print('View-once photo opened and disappeared on both sides',flush=True)
         clicked(a,'#record')
         waitFor(a,'#record.recording')
         a.wait_for_timeout(1600)
         clicked(a,'#record')
-        waitFor(a,'#sample audio')
+        waitFor(a,'#sample .voice-player')
         clicked(a,'#send-now')
-        waitFor(g,'.bubble:not(.sent) button:not(.reply):not(.quote)')
-        clicked(g,'.bubble:not(.sent) button:not(.reply):not(.quote)')
-        waitFor(g,'.bubble audio')
+        clicked(g,'.bubble:not(.sent) .voice-play')
+        g.locator('.bubble .voice-player audio').wait_for(state='attached')
         g.wait_for_timeout(1300)
         assert g.locator('.bubble audio').evaluate("el=>el.readyState >= 2 && !el.error")
         snap(g,'chat-media')

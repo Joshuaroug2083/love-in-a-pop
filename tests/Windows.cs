@@ -111,6 +111,10 @@ namespace LoveInAPop
                 await other.Js("document.querySelector('.unseal').click()");
                 await other.WaitFor("!document.querySelector('#thread').hidden");
                 await Send("Hello from Windows");
+                await Js("const style=document.querySelector('#typing-style'); style.value='tick_002'; style.dispatchEvent(new Event('change')); LoveDevice.preference('secret','no')");
+                await Task.Delay(350);
+                if (!account.Preferences.Contains("tick_002") || account.Preferences.Contains("secret"))
+                    throw new Exception("Device preference allowlist");
                 await other.WaitFor("document.querySelector('#stream').textContent.includes('Hello from Windows')");
                 await WaitFor("document.querySelector('#connection').textContent==='Online'");
                 var saved = account.Read();
@@ -126,6 +130,7 @@ namespace LoveInAPop
                 Console.WriteLine("Closing locked the app. A tray alert confirmed delivery without reading.");
                 Open(true);
                 await WaitFor(Gate + " && document.querySelector('#unlock button').textContent==='Unlock' && !document.querySelector('#secret').value && !document.querySelector('#app-options').hidden");
+                await WaitFor("document.querySelector('#typing-style').value==='tick_002'");
                 await Js("document.querySelector('#choose-chat').click()");
                 await WaitFor("document.querySelector('#shelf strong')?.textContent==='Jamie' && document.querySelector('#shelf .unread-count')?.textContent==='1'");
                 await other.Send("Another one");
@@ -137,7 +142,7 @@ namespace LoveInAPop
                 await Snap("windows-chat");
                 await Js("document.querySelector('#lock').click()");
                 await WaitFor(Gate + " && document.querySelector('#unlock button').textContent==='Unlock'");
-                await Js("document.querySelector('#switch-account').click()");
+                await Js("window.confirm=()=>true;document.querySelector('#switch-account').click()");
                 await WaitFor(Gate + " && document.querySelector('#switch-account').hidden");
                 if (account.Remembered) throw new Exception("Failed to forget sign-in");
                 Console.WriteLine("Alert entry, account restore, names, live unread counts, unlock, lock and sign-out passed.");

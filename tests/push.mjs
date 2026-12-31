@@ -31,6 +31,7 @@ test("FCM high priority, minimal payload, token reuse and retirement",async t =>
   assert.equal(sent[0].url,"https://fcm.googleapis.com/v1/projects/test/messages:send");
   assert.equal(sent[0].auth,"Bearer fake");
   assert.equal(sent[0].android.priority,"HIGH");
+  assert.equal(sent[0].android.ttl,"86400s");
   assert.equal(sent[0].android.restricted_package_name,"com.loveinapop.app");
   assert.deepEqual(sent[0].data,{event:"chat",binding:devices[0].binding,at:"30"});
   assert.deepEqual(retired,[[devices[1].binding,devices[1].token]]);

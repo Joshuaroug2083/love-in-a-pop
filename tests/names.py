@@ -92,6 +92,7 @@ with sync_playwright() as engine:
         p.get_by_text(label,exact=True).click()
         unlock(p)
         expect(p.locator("#thread-title")).to_have_text(label)
+        p.click("#chat-more")
         p.click("#end")
         p.click("#delete-room")
         expect(p.locator(".invalid")).to_be_visible()
