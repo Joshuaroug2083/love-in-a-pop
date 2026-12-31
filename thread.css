@@ -125,7 +125,7 @@ button:disabled{opacity:.62;cursor:default}
 #vanish-hint{padding:0 7px 8px;margin:0}
 #single{display:flex;justify-content:center;align-items:center;margin:16px 0}
 #single p{max-width:100%;margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:20px;line-height:1.4}
-#single img,#single audio{max-width:100%;max-height:55vh;border-radius:14px}
+#single img,#single audio,#single video{max-width:100%;max-height:55vh;border-radius:14px}
 #disappearing .secondary{width:100%}
 #remaining{position:sticky;top:0;padding:6px;background:#fff9f7}
 #thread #stream .bubble button:disabled{opacity:1;color:#9e3058}
@@ -198,4 +198,8 @@ body:has(#thread:not([hidden])) .home-help{display:none}
 }
 #attach:not(:disabled):hover,#record:not(:disabled):not(.recording):hover{background:#ffe1eb}
 #thread #send .recording{gap:5px}
+#thread video,#single video{display:block;max-width:100%;border-radius:12px;background:#260c19}
+.bubble video{width:min(360px,65vw);max-height:40dvh}
+#sample video{width:min(280px,61vw);max-height:clamp(95px,20dvh,170px)}
+#single video{width:100%}
 #sample img{max-width:100%;max-height:18dvh;object-fit:contain}

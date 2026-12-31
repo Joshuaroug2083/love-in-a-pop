@@ -1,5 +1,5 @@
 from playwright.sync_api import sync_playwright,expect
-import sys,secrets
+import sys,secrets,base64,tempfile
 from pathlib import Path
 out=Path(__file__).parent / "screenshots"
 out.mkdir(exist_ok=True)
@@ -15,7 +15,8 @@ def clicked(p,key):
     p.locator(key).click()
 def privacy(req):
     if '/api/' not in req.url:return
-    if any(t in (req.post_data or '') or t in req.url for t in (password,phrase,prefix,expected,"First test note","second reply")):
+    payload=req.post_data_buffer or b''
+    if any(t.encode() in payload or t in req.url for t in (password,phrase,prefix,expected,"First test note","second reply","full.webm","clip.webm")):
         exposures.append('plain payload')
 def trace(p):
     p.on("pageerror",lambda e: errors.append(str(e)))
@@ -69,6 +70,98 @@ def waitFor(p,key):
     expect(p.locator(key).first).to_be_visible(timeout=20000)
 def describe(p):
     print(p.evaluate("""()=>Array.from(document.querySelectorAll('dialog[open] [role=status],#chat-status,#form-status,.invalid')).filter(e=>e.clientWidth>0).map(e=>e.textContent)"""),flush=True)
+def make_clip(p):
+    # Chromium records a silent, unbounded WebM segment. A trailing EBML Void
+    # element lets us exercise the exact file size limit without storing media in Git.
+    return base64.b64decode(p.evaluate("""async () => {
+        const canvas = document.createElement('canvas');
+        canvas.width = 320;
+        canvas.height = 180;
+        const ctx = canvas.getContext('2d');
+        const stream = canvas.captureStream(15);
+        const rec = new MediaRecorder(stream,{mimeType:'video/webm;codecs=vp8'});
+        const parts = [];
+        rec.ondataavailable = e => parts.push(e.data);
+        const done = new Promise(resolve => rec.onstop = resolve);
+        rec.start();
+        for (let i = 0; i < 25; i++) {
+            ctx.fillStyle = '#ffd9e6';
+            ctx.fillRect(0,0,320,180);
+            ctx.fillStyle = '#b30044';
+            ctx.font = '45px sans-serif';
+            ctx.fillText('♥', 10 + i * 10, 105);
+            await new Promise(resolve => setTimeout(resolve,65));
+        }
+        rec.stop();
+        await done;
+        stream.getTracks().forEach(t => t.stop());
+        const bytes = new Uint8Array(await new Blob(parts).arrayBuffer());
+        return btoa(String.fromCharCode(...bytes));
+    }"""))
+
+def choose_media(p,path):
+    with p.expect_file_chooser() as choose:
+        clicked(p,'#attach')
+    assert 'image/*' in choose.value.element.get_attribute('accept')
+    assert 'video/*' in choose.value.element.get_attribute('accept')
+    choose.value.set_files(path)
+
+def playing(p,selector):
+    expect(p.locator(selector)).to_be_visible(timeout=120000)
+    p.wait_for_function("""selector => {
+        const el = document.querySelector(selector);
+        return el && el.videoWidth===320 && el.currentTime>0 && !el.error;
+    }""",arg=selector,timeout=4500)
+
+def video_tests(a,g,folder):
+    clip=make_clip(a)
+    small=folder/'clip.webm'
+    full=folder/'full.webm'
+    small.write_bytes(clip)
+    padding=30_000_000-len(clip)-5
+    full.write_bytes(clip+b'\xec'+(0x10000000+padding).to_bytes(4,'big')+bytes(padding))
+    assert full.stat().st_size==30_000_000
+    large=folder/'large.mp4'
+    with large.open("wb") as f:
+        f.truncate(30_000_001)
+    choose_media(a,large)
+    expect(a.locator('#chat-status')).to_contain_text("30 MB")
+    expect(a.locator('#send-now')).to_be_disabled()
+    expect(a.locator('#sample video')).to_have_count(0)
+    choose_media(a,small)
+    waitFor(a,'#sample video')
+    clicked(a,'#discard')
+    expect(a.locator('#sample video')).to_have_count(0)
+    choose_media(a,full)
+    waitFor(a,'#sample video')
+    snap(a,'video-preview')
+    expect(a.locator('#chat-status')).to_contain_text("30 MB")
+    clicked(a,'#send-now')
+    expect(a.locator('#sample video')).to_have_count(0,timeout=120000)
+    play=g.locator('.bubble:not(.sent) button',has_text='Play video')
+    expect(play).to_be_visible(timeout=22000)
+    expect(play).to_contain_text('30 MB')
+    expect(g.locator('.bubble video')).to_have_count(0)
+    play.click()
+    playing(g,'.bubble video')
+    assert g.locator('.bubble video').evaluate('v=>v.playsInline && v.controls')
+    snap(g,'video-playback')
+    print('Shared picker, oversize rejection, discard and 30 MB playback passed',flush=True)
+    g.select_option('#lifetime','5')
+    choose_media(g,small)
+    waitFor(g,'#sample video')
+    clicked(g,'#send-now')
+    once=a.locator('.bubble:not(.sent) button',has_text='Open once')
+    expect(once).to_be_visible(timeout=22000)
+    expect(once).to_contain_text('Video')
+    once.click()
+    playing(a,'#single video')
+    snap(a,'once-video')
+    expect(a.locator('#disappearing')).to_be_hidden(timeout=8500)
+    expect(a.locator('#single video')).to_have_count(0)
+    expect(g.locator('.bubble.sent button',has_text='Sent · view once')).to_have_count(0,timeout=16000)
+    print('Timed video played and disappeared on both sides',flush=True)
+
 def accountClean(p):
     if p.is_closed():return
     p.close()
@@ -184,6 +277,8 @@ with sync_playwright() as engine:
         assert g.locator('.bubble audio').evaluate("el=>el.readyState >= 2 && !el.error")
         snap(g,'chat-media')
         print('Photo and simulated microphone note exchanged',flush=True)
+        with tempfile.TemporaryDirectory() as folder:
+            video_tests(a,g,Path(folder))
         with g.expect_navigation():
             clicked(g,'#lock')
         expect(g.locator('.unseal')).to_be_visible()

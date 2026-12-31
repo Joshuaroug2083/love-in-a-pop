@@ -31,18 +31,25 @@ const Rooms = (() => {
     return {key, proof:async secret => hex(await crypto.subtle.sign("HMAC",auth,decode(secret)))};
   }
 
-  async function seal(key, label, data) {
+  async function sealBytes(key, label, data) {
     const iv = randomBytes(12);
     const bytes = typeof data === "string" ? encoder.encode(data) : data;
     const ciphertext = await crypto.subtle.encrypt({name:"AES-GCM",iv,additionalData:encoder.encode(label)},key,bytes);
     const result = new Uint8Array(12+ciphertext.byteLength);
     result.set(iv);
     result.set(new Uint8Array(ciphertext),12);
-    return encode(result);
+    return result;
   }
 
-  async function read(key, label, box) {
-    const data = decode(box);
+  async function seal(key, label, data) {
+    return encode(await sealBytes(key,label,data));
+  }
+
+  function read(key, label, box) {
+    return readBytes(key,label,decode(box));
+  }
+
+  function readBytes(key, label, data) {
     return crypto.subtle.decrypt({
       name:"AES-GCM",iv:data.subarray(0,12),additionalData:encoder.encode(label)
     },key,data.subarray(12));
@@ -217,7 +224,12 @@ const Rooms = (() => {
   }
 
   async function api(action, data = {}, room = null, profile = account) {
-    const headers = {"Content-Type":"application/json"};
+    const binary = action === "video-put";
+    const headers = {"Content-Type":binary ? "application/octet-stream" : "application/json"};
+    if (binary) {
+      headers["X-Video"] = data.uid;
+      headers["X-Part"] = String(data.index);
+    }
     if (profile) {
       headers["X-User"] = profile.id;
       headers["X-Login"] = profile.login;
@@ -227,8 +239,8 @@ const Rooms = (() => {
     let response;
     try {
       response = await fetch("/api/" + path, {
-        method:"POST",headers,body:JSON.stringify(data),cache:"no-store",
-        credentials:"omit",redirect:"error",signal:AbortSignal.timeout(30000)
+        method:"POST",headers,body:binary ? data.part : JSON.stringify(data),cache:"no-store",
+        credentials:"omit",redirect:"error",signal:AbortSignal.timeout(binary || action === "video-get" ? 120000 : 30000)
       });
     } catch {
       throw Error("Couldn’t connect. Check your internet and try again.");
@@ -240,13 +252,13 @@ const Rooms = (() => {
         412:"This link belongs to a different account or has already been claimed. Use your own link.",
         403:"That code or link didn’t work. Check both and try again.",
         410:"This letter has already been opened or has expired.",
-        413:"This file is too large. Try a smaller photo or a shorter recording.",
+        413:"This file is too large. Choose a smaller file. Videos can be up to 30 MB.",
         429:"Too many attempts. Wait a minute, then try again.",
         507:"This chat is full. You can still read it or start a new chat."
       };
       throw Object.assign(Error(errors[response.status] || "Couldn’t complete this request. Try again."),{status:response.status});
     }
-    return response.json();
+    return action === "video-get" ? new Uint8Array(await response.arrayBuffer()) : response.json();
   }
 
   async function create(note, once, code) {
@@ -425,7 +437,12 @@ const Rooms = (() => {
 
   function mediaNode(blob) {
     const image = blob.type === "image/jpeg";
-    const node = document.createElement(image ? "img":"audio");
+    const video = blob.type.startsWith("video/");
+    const node = document.createElement(image ? "img" : video ? "video" : "audio");
+    if (video) {
+      node.playsInline = true;
+      node.preload = "auto";
+    }
     if (image) node.alt = "Shared photo";
     else node.controls = true;
     const url = URL.createObjectURL(blob);
@@ -436,13 +453,141 @@ const Rooms = (() => {
 
   function revoke(node) {
     const url = node?.src;
-    if (url && urls.delete(url)) URL.revokeObjectURL(url);
+    if (!url || !urls.delete(url)) return;
+    if (node instanceof HTMLMediaElement) {
+      node.pause();
+      node.removeAttribute("src");
+      node.load();
+    }
+    URL.revokeObjectURL(url);
+  }
+
+  const maxVideo = 30_000_000;
+  const videoTypes = ["video/mp4","video/webm","video/quicktime","video/ogg"];
+  const videoSize = size => size < 100000 ? Math.ceil(size / 1000) + " KB" : (Math.ceil(size / 100000) / 10) + " MB";
+  const videoKey = bytes => crypto.subtle.importKey("raw",bytes,"AES-GCM",false,["encrypt","decrypt"]);
+  const videoLabel = (label,info) => label + "/" + info.uid + "/" + info.size;
+  const unsupportedVideo = "This device can’t play that video. Try an MP4 with H.264 video.";
+
+  // Wait for a real video track before showing a preview or starting a view-once timer.
+  function videoNode(blob) {
+    const node = mediaNode(blob);
+    return new Promise((resolve,reject) => {
+      const timeout = setTimeout(() => finish(false),15000);
+      function finish(ok) {
+        clearTimeout(timeout);
+        node.onloadedmetadata = node.onerror = null;
+        if (ok) resolve(node);
+        else {
+          revoke(node);
+          reject(Error(unsupportedVideo));
+        }
+      }
+      node.onloadedmetadata = () => finish(node.videoWidth > 0 && node.videoHeight > 0);
+      node.onerror = () => finish(false);
+    });
+  }
+
+  async function previewVideo(room,file) {
+    if (file.size > maxVideo) throw Error("Videos can be up to 30 MB. Trim this one or choose a smaller video.");
+    if (!file.size) throw Error("That video is empty. Choose another video.");
+    const type = file.type === "video/x-m4v" ? "video/mp4" : file.type;
+    if (!videoTypes.includes(type)) throw Error(unsupportedVideo);
+    status.textContent = "Checking video…";
+    const blob = type === file.type ? file : file.slice(0,file.size,type);
+    const node = await videoNode(blob);
+    if (room !== active) return revoke(node);
+    attachment = {kind:"video",blob};
+    sample.replaceChildren(node);
+    status.textContent = "Video ready · " + videoSize(blob.size) + ". Tap the pink arrow to send.";
+  }
+
+  // Bound concurrent requests on mobile. Keep the original order even when
+  // parts finish out of order. A failed transfer never publishes a partial post.
+  async function transfer(room,info,work,progress) {
+    const count = Math.ceil(info.size / info.partSize);
+    const parts = new Array(count);
+    let next = 0, done = 0, failed = false;
+    async function run() {
+      while (!failed && next < count) {
+        if (room !== active) throw Error("Chat closed.");
+        const index = next++;
+        const offset = index * info.partSize;
+        const length = Math.min(info.partSize, info.size - offset);
+        try {
+          parts[index] = await work(index,offset,length);
+          done += length;
+          if (!failed && room === active) progress(Math.floor(100 * done / info.size));
+        } catch (err) {
+          failed = true;
+          throw err;
+        }
+      }
+    }
+    await Promise.all(Array.from({length:Math.min(count,3)},run));
+    return parts;
+  }
+
+  async function sendVideo(room,blob,label,duration) {
+    sample.firstElementChild.pause();
+    const size = blob.size;
+    const raw = randomBytes(32);
+    const key = await videoKey(raw);
+    const info = await api("video-start",{size},room);
+    const {uid} = info;
+    try {
+      const box = await seal(room.key,videoLabel(label,{uid,size}),JSON.stringify({type:blob.type,key:encode(raw)}));
+      await transfer(room,{...info,size},async (index,offset,length) => {
+        const bytes = await blob.slice(offset,offset+length).arrayBuffer();
+        const part = await sealBytes(key,uid + "/" + index,bytes);
+        await api("video-put",{uid,index,part},room);
+      },percent => status.textContent = "Sending video · " + percent + "%");
+      if (room !== active) throw Error("Chat closed.");
+      await api("send",{kind:"video",uid,box,duration},room);
+    } catch (err) {
+      // A disconnected browser may miss this cleanup. The room alarm also removes abandoned uploads.
+      if (room === active) api("video-cancel",{uid},room).catch(() => {});
+      throw err;
+    }
+  }
+
+  async function loadVideo(room,post,button,bubble) {
+    const {id,author,duration} = post;
+    const info = await api("media",{id},room);
+    const parts = await transfer(room,info,async (index,offset,length) => {
+      const part = await api("video-get",{id,index},room);
+      if (part.length !== length + 28) throw Error("Video download incomplete. Try again.");
+      return part;
+    },percent => button.textContent = "Loading video · " + percent + "%");
+    if (room !== active || (duration && document.hidden)) throw Error("Open this video when you’re ready.");
+    // A unique key per video lets us finish the download before claiming a timed post.
+    // The server releases the sealed key only once and deletes the chunks at claim.
+    const {box} = duration ? await api("view",{id},room) : info;
+    if (duration) bubble.remove();
+    const label = author + "/video" + (duration ? "/" + duration : "");
+    const meta = JSON.parse(decoder.decode(await read(room.key,videoLabel(label,info),box)));
+    if (!videoTypes.includes(meta.type)) throw Error(unsupportedVideo);
+    const key = await videoKey(decode(meta.key));
+    for (let i = 0; i < parts.length; i++) {
+      parts[i] = await readBytes(key,info.uid + "/" + i,parts[i]);
+    }
+    const node = await videoNode(new Blob(parts,{type:meta.type}));
+    if (room !== active || (duration && document.hidden)) return revoke(node);
+    if (duration) {
+      node.disablePictureInPicture = true;
+      node.setAttribute("controlslist","nodownload noremoteplayback");
+      openOnlyOnce(node,duration);
+    } else {
+      button.replaceWith(node);
+      node.scrollIntoView({block:"nearest"});
+      node.play().catch(() => {});
+    }
   }
 
   const lifetime = $("#lifetime");
   const single = $("#single");
   const onceDialog = $("#disappearing");
-  let countdown, deadline;
+  let countdown, deadline, opening = false;
   lifetime.onchange = () => { $("#vanish-hint").hidden = lifetime.value === "0"; };
 
   function hideView() {
@@ -465,19 +610,24 @@ const Rooms = (() => {
     };
     tick();
     onceDialog.showModal();
-    if (node.tagName === "AUDIO") node.play().catch(() => {});
+    if (node instanceof HTMLMediaElement) node.play().catch(() => {});
     deadline = setTimeout(hideView,seconds * 1000);
     countdown = setInterval(tick,200);
   }
 
   function viewButton(room,post,bubble,mine) {
     const open = document.createElement("button");
-    open.textContent = (mine ? "Sent · view once" : "Open once") + " · " + post.duration + "s";
+    const label = (mine ? "Sent · view once" : "Open once") + " · " + post.duration + "s" +
+      (post.kind === "video" ? " · Video " + videoSize(post.size) : "");
+    open.textContent = label;
     open.disabled = mine;
     bubble.append(open);
     open.onclick = async () => {
+      if (opening || onceDialog.open) return;
+      opening = true;
       open.disabled = true;
       try {
+        if (post.kind === "video") return await loadVideo(room,post,open,bubble);
         const data = await api("view",{id:post.id},room);
         bubble.remove();
         const decrypted = await read(room.key,post.author + "/" + post.kind + "/" + data.duration,data.box);
@@ -497,8 +647,11 @@ const Rooms = (() => {
       } catch (err) {
         if (err.status === 410) return closed(ended);
         if (err.status === 404) bubble.remove();
+        open.textContent = label;
         open.disabled = false;
         status.textContent = err.status === 404 ? "Already viewed." : err.message;
+      } finally {
+        opening = false;
       }
     };
   }
@@ -519,12 +672,13 @@ const Rooms = (() => {
     } else {
       const load = document.createElement("button");
       const image = post.kind === "image";
-      const label = image ? "View photo" : "Load voice note";
+      const label = image ? "View photo" : post.kind === "video" ? "Play video · " + videoSize(post.size) : "Load voice note";
       load.textContent = label;
       load.onclick = async () => {
         load.disabled = true;
         load.textContent = "Loading…";
         try {
+          if (post.kind === "video") return await loadVideo(room,post,load,bubble);
           const {box} = await api("media",{id:post.id},room);
           const bytes = new Uint8Array(await read(room.key,post.author + "/" + post.kind,box));
           if (room !== active) return;
@@ -538,7 +692,7 @@ const Rooms = (() => {
           if (err.status === 410) return closed(ended);
           load.textContent = label;
           load.disabled = false;
-          status.textContent = "Couldn’t open this attachment. Try again.";
+          status.textContent = post.kind === "video" ? err.message : "Couldn’t open this attachment. Try again.";
         }
       };
       bubble.append(load);
@@ -634,9 +788,10 @@ const Rooms = (() => {
     preparing = true;
     controls();
     try {
+      if (file.type.startsWith("video/")) return await previewVideo(room,file);
       if (file.size > 15000000) throw Error("Choose a photo under 15 MB.");
       if (!/^image\/(png|jpeg|webp|gif|avif|heic|heif)$/i.test(file.type))
-        throw Error("Choose a photo such as a JPG, PNG or WebP.");
+        throw Error("Choose a photo or a video up to 30 MB.");
       let bitmap;
       try {
         bitmap = await createImageBitmap(file);
@@ -741,17 +896,21 @@ const Rooms = (() => {
     const duration = Number(lifetime.value);
     controls();
     try {
-      let data = input.value.trim();
-      if (attachment) {
-        const blob = attachment.blob;
-        data = new Uint8Array(blob.size+1);
-        data[0] = mimeTypes.indexOf(blob.type);
-        data.set(new Uint8Array(await blob.arrayBuffer()),1);
-      }
       const label = room.side + "/" + kind + (duration ? "/" + duration : "");
-      const box = await seal(room.key,label,data);
-      if (room !== active) return;
-      await api("send",{kind,box,duration},room);
+      if (kind === "video") {
+        await sendVideo(room,attachment.blob,label,duration);
+      } else {
+        let data = input.value.trim();
+        if (attachment) {
+          const blob = attachment.blob;
+          data = new Uint8Array(blob.size+1);
+          data[0] = mimeTypes.indexOf(blob.type);
+          data.set(new Uint8Array(await blob.arrayBuffer()),1);
+        }
+        const box = await seal(room.key,label,data);
+        if (room !== active) return;
+        await api("send",{kind,box,duration},room);
+      }
       if (room !== active) return;
       if (!attachment) input.value = "";
       lifetime.value = "0";
@@ -775,6 +934,7 @@ const Rooms = (() => {
     discard();
     active = null;
     input.value = "";
+    stream.querySelectorAll("audio,video").forEach(revoke);
     urls.forEach(url => URL.revokeObjectURL(url));
     urls.clear();
     stream.querySelectorAll(".bubble").forEach(node => node.remove());

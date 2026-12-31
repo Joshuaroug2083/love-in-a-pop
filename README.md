@@ -2,7 +2,7 @@
 
 [Create a letter](https://joshuaroug2083.github.io/love-in-a-pop/#create) · [My chats](https://love-in-a-pop.joshuaredeem.workers.dev/#chats)
 
-Tap **Make your own** to pick a letter type. **Help** opens a seven-part guide. Tap **Listen** to hear the current topic. Four topics have recorded narration, and the other three use browser read-aloud where available. The instructions never include your password, messages or invite links.
+Tap **Make your own** to pick a letter type. **Help** opens a seven-part guide. Tap **Listen** to hear the current topic. Four topics have recorded narration. The other three topics and the video tip use browser read-aloud where available. The instructions never include your password, messages or invite links.
 
 ## Choose how to send
 
@@ -16,21 +16,23 @@ Choose **Copy link**, paste into a private conversation and send. Communicate th
 
 Sign in through **My chats** to return. The person who created the thread can copy the invite again. Each participant needs the shared code to unlock the thread. There is no email, password reset or code recovery. Sign out with **Lock**. Either participant can choose **End chat** and confirm to remove it from both accounts. An account with no chats can be deleted from **My chats**.
 
-Send text, photos or voice notes up to 60 seconds. The browser reduces photos to JPEG. Voice formats depend on browser support. A room holds up to 1,500 messages and 16 MiB of encrypted message data. A thread expires after 30 days without a new message.
+Tap **Media** (the picture icon) for a photo or a video up to **30 MB** (30,000,000 bytes). Preview it, then tap the pink arrow to send or **Discard** to choose again. Videos keep their original size and sound. Tap **Play video** to download a clip. Playback depends on both browsers supporting the format. MP4 with H.264 is a good choice. The browser reduces photos to JPEG. You can also send text or record a voice note of up to 60 seconds.
 
-Choose **View once** before sending to hide the sender label and start a 5, 10, 30 or 60 second timer when the recipient opens it. In a two-person chat the other person can still infer who sent it. The server removes a single-use payload on its first successful claim. A lost connection at that moment can lose the message. The timer controls the display in this app. It cannot prevent copying, recording, screenshots or a modified client.
+A room holds up to 1,500 posts and 96 MiB of encrypted message data, including pending video uploads. A thread expires after 30 days without a new message.
+
+Choose **View once** before sending to hide the sender label and start a 5, 10, 30 or 60 second timer when the recipient opens it. In a two-person chat the other person can still infer who sent it. The server removes a single-use payload on its first successful claim. For videos, the recipient downloads the encrypted parts before claiming the key. The timer starts when the viewer opens. Losing the connection at the moment of the claim can lose the message. The timer controls the display in this app. It cannot prevent copying, recording, screenshots or a modified client.
 
 ## How it works
 
 GitHub Pages hosts the regular card. Account, chat and single-use flows use a dedicated Cloudflare Worker origin. The browser uses Web Crypto for AES-GCM encryption and PBKDF2 key derivation. It sends authentication proofs, encrypted bookmarks and encrypted message content to the Worker. The service can observe metadata such as session activity, room membership, message types, time, and size. There is no public contact directory. This project has not undergone an independent security review.
 
-Each room and account uses a SQLite-backed Durable Object. Expiry and deletion remove app access. Hosting providers may retain infrastructure logs or backups. The app uses rate limits and the platform's quotas still apply.
+Each room and account uses a SQLite-backed Durable Object. The client encrypts videos in 2 MB parts with a fresh key per video. The key is encrypted inside the post. The Worker checks the exact size of each part and only publishes complete videos. It cleans up abandoned uploads after 30 minutes. Starting another upload from the same side replaces any unfinished one. Expiry and deletion remove app access. Hosting providers may retain infrastructure logs or backups. The app uses rate limits and the platform's quotas still apply.
 
 ## Local development
 
 Use Node.js 22.19 or newer and a compatible Wrangler 4 installation. From the project root, run `node build.mjs`, then `wrangler dev --local --port 8799`. Open [the local editor](http://127.0.0.1:8799/#create). Rebuild after changing browser files.
 
-Run `python tests/letter.py`, `python tests/guide.py` and `python tests/chat.py` with Playwright and Chromium installed. Add `sender` to the chat test to exercise ending a thread as its creator. Tests use local storage and simulated microphone audio.
+Run `python tests/letter.py`, `python tests/guide.py`, `python tests/chat.py` and `python tests/video.py` with Playwright and Chromium installed. Add `sender` to the chat test to exercise ending a thread as its creator. Tests use local storage, simulated microphone audio and a generated silent video. The chat test transfers a full 30 MB file between two browser sessions.
 
 For this deployment, `node build.mjs` and `wrangler deploy` publish the Worker. GitHub Pages publishes the root of `main`. For a fork, configure your own Worker name, rate-limit namespaces, and URLs in the frontend before deploying.
 

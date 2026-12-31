@@ -1,6 +1,11 @@
 import { DurableObject } from "cloudflare:workers";
 
 const lifetime = 30 * 86400000;
+const maxRoom = 96 * 1024 * 1024;
+const maxVideo = 30_000_000;
+const partSize = 2_000_000;
+const overhead = 28; // AES-GCM IV and authentication tag per chunk
+const storedBytes = size => size + Math.ceil(size / partSize) * overhead;
 const validKey = value => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
 const reply = (data, status = 200) => Response.json(data, {
   status, headers: {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
@@ -10,14 +15,15 @@ const fail = status => reply({error: status}, status);
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
-    if (req.method !== "POST" || req.headers.get("Origin") !== url.origin ||
-        req.headers.get("Content-Type") !== "application/json") return fail(403);
-    const route = /^\/api\/(login|register|list|remove-profile|create|[0-9a-f]{64}\/(?:open|sync|send|media|view|end))$/.exec(url.pathname);
+    if (req.method !== "POST" || req.headers.get("Origin") !== url.origin) return fail(403);
+    const route = /^\/api\/(login|register|list|remove-profile|create|[0-9a-f]{64}\/(?:open|sync|send|media|view|end|video-start|video-put|video-get|video-cancel))$/.exec(url.pathname);
     if (!route) return fail(404);
     const [room, action] = route[1].split("/");
+    const binary = action === "video-put";
+    if (req.headers.get("Content-Type") !== (binary ? "application/octet-stream" : "application/json")) return fail(403);
     const fresh = room === "create";
     const length = Number(req.headers.get("Content-Length"));
-    if (!length || length > (action === "send" ? 1750000 : 16000)) return fail(413);
+    if (!length || length > (binary ? partSize + overhead : action === "send" ? 1750000 : 16000)) return fail(413);
     const ip = req.headers.get("CF-Connecting-IP") || "local";
     const limiter = fresh || room === "register" ? env.NEW_ROOMS : env.TRANSFERS;
     if (!(await limiter.limit({key: ip})).success) return fail(429);
@@ -52,8 +58,8 @@ export class LetterRoom extends DurableObject {
     this.db = ctx.storage.sql;
   }
 
-  exists() {
-    return !!this.db.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='room'").toArray().length;
+  exists(name = "room") {
+    return !!this.db.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",name).toArray().length;
   }
 
   async clear(room) {
@@ -64,17 +70,82 @@ export class LetterRoom extends DurableObject {
     await this.ctx.storage.deleteAll();
   }
 
+  // Old threads gain these tables only when someone first sends a video.
+  // Reserve the encrypted payload up front. Only a complete upload can become a post.
+  async startVideo(size, side, room, now) {
+    if (!Number.isSafeInteger(size) || size < 1) return fail(400);
+    if (size > maxVideo) return fail(413);
+    if (room.lastId >= 1500) return fail(507);
+    this.db.exec("CREATE TABLE IF NOT EXISTS videos (uid TEXT PRIMARY KEY, author TEXT, size INTEGER, post INTEGER UNIQUE, deadline INTEGER)");
+    this.db.exec("CREATE TABLE IF NOT EXISTS parts (uid TEXT, idx INTEGER, data BLOB, PRIMARY KEY(uid,idx))");
+    // A new attempt from this participant supersedes their unfinished upload.
+    const abandoned = this.db.exec("SELECT * FROM videos WHERE author=? AND post IS NULL",side).toArray();
+    for (const item of abandoned) this.removeVideo(item);
+    const {bytes,expires} = this.db.exec("SELECT bytes,expires FROM room").one();
+    if (bytes + storedBytes(size) + 512 > maxRoom) return fail(507);
+    const uid = crypto.randomUUID();
+    this.db.exec("INSERT INTO videos VALUES(?,?,?,NULL,?)",uid,side,size,now + 30 * 60000);
+    this.db.exec("UPDATE room SET bytes=bytes+?",storedBytes(size));
+    await this.scheduleCleanup(expires);
+    return reply({uid,partSize});
+  }
+
+  removeVideo({uid,size}) {
+    this.db.exec("DELETE FROM parts WHERE uid=?",uid);
+    this.db.exec("DELETE FROM videos WHERE uid=?",uid);
+    this.db.exec("UPDATE room SET bytes=bytes-?",storedBytes(size));
+  }
+
+  scheduleCleanup(expires) {
+    const {deadline} = this.db.exec("SELECT MIN(deadline) AS deadline FROM videos").one();
+    return this.ctx.storage.setAlarm(Math.min(expires,deadline ?? expires));
+  }
+
+  pendingVideo(uid, side, now) {
+    if (typeof uid !== "string" || !this.exists("videos")) return null;
+    return this.db.exec("SELECT * FROM videos WHERE uid=? AND post IS NULL AND author=? AND deadline>?",uid,side,now).toArray()[0];
+  }
+
+  savePart(uid, index, data, side, now) {
+    const video = this.pendingVideo(uid,side,now);
+    if (!video) return fail(404);
+    if (!Number.isSafeInteger(index) || index < 0 || index >= Math.ceil(video.size / partSize)) return fail(400);
+    const length = Math.min(partSize, video.size - index * partSize);
+    if (data.byteLength !== length + overhead) return fail(400);
+    this.db.exec("INSERT OR REPLACE INTO parts VALUES(?,?,?)",uid,index,data);
+    return reply({ok:true});
+  }
+
+  // A timed video's encrypted chunks can be fetched before opening. Its unique
+  // decryption key is inside the sealed post, released only by the one-time claim.
+  getPart({id,index}, side) {
+    if (!Number.isSafeInteger(id) || !Number.isSafeInteger(index) || index < 0) return fail(400);
+    if (!this.exists("videos")) return fail(404);
+    const row = this.db.exec(
+      "SELECT data FROM videos v JOIN posts p ON p.id=v.post JOIN parts c ON c.uid=v.uid WHERE p.id=? AND c.idx=? AND (p.duration=0 OR p.author!=?)",
+      id,index,side
+    ).toArray()[0];
+    if (!row) return fail(404);
+    return new Response(row.data,{headers:{
+      "Content-Type":"application/octet-stream","Cache-Control":"no-store","X-Content-Type-Options":"nosniff"
+    }});
+  }
+
   async alarm() {
     if (!this.exists()) return;
     const row = this.db.exec("SELECT expires,creator,partner FROM room").toArray()[0];
     if (!row) await this.ctx.storage.deleteAll();
     else if (row.expires <= Date.now()) await this.clear(row);
-    else await this.ctx.storage.setAlarm(row.expires);
+    else if (this.exists("videos")) {
+      const stale = this.db.exec("SELECT * FROM videos WHERE deadline<=?",Date.now()).toArray();
+      for (const item of stale) this.removeVideo(item);
+      await this.scheduleCleanup(row.expires);
+    } else await this.ctx.storage.setAlarm(row.expires);
   }
 
   async fetch(req) {
     const action = new URL(req.url).pathname.split("/").pop();
-    const body = await req.json().catch(() => null);
+    const body = await (action === "video-put" ? req.arrayBuffer() : req.json()).catch(() => null);
     if (!body || typeof body !== "object") return fail(400);
     const user = req.headers.get("X-User");
     const hasEntry = typeof body.bookmark === "string" && /^[A-Za-z0-9_-]{40,2400}$/.test(body.bookmark);
@@ -148,32 +219,60 @@ export class LetterRoom extends DurableObject {
         "SELECT id,author,kind,at,duration,CASE WHEN kind='text' AND duration=0 THEN box END AS box FROM posts WHERE id>? ORDER BY id LIMIT 50",
         after
       ).toArray();
+      for (const post of posts) {
+        if (post.kind === "video") post.size = this.db.exec("SELECT size FROM videos WHERE post=?",post.id).one().size;
+      }
       const gone = body.revision === room.revision ? [] :
         this.db.exec("SELECT id FROM posts WHERE kind='gone'").toArray().map(p => p.id);
       return reply({posts, lastId: room.lastId, revision:room.revision, gone});
     }
+    if (action === "video-start") return this.startVideo(body.size,side,room,now);
+    if (action === "video-put") {
+      const index = req.headers.get("X-Part");
+      if (!index) return fail(400);
+      return this.savePart(req.headers.get("X-Video"),Number(index),body,side,now);
+    }
+    if (action === "video-cancel") {
+      const video = this.pendingVideo(body.uid,side,now);
+      if (video) this.removeVideo(video);
+      return reply({ok:true});
+    }
+    if (action === "video-get") return this.getPart(body,side);
     if (action === "view") {
       if (!Number.isSafeInteger(body.id)) return fail(400);
       const post = this.db.exec("SELECT * FROM posts WHERE id=? AND duration>0",body.id).toArray()[0];
       if (!post || post.kind === "gone") return fail(404);
       if (post.author === side) return fail(403);
+      if (post.kind === "video") this.removeVideo(this.db.exec("SELECT * FROM videos WHERE post=?",body.id).one());
       this.db.exec("UPDATE posts SET box=NULL, kind='gone', author=NULL, duration=0 WHERE id=?",body.id);
       this.db.exec("UPDATE room SET revision=revision+1, bytes=bytes-?",post.box.length);
       return reply(post);
     }
     if (action === "media") {
       if (!Number.isSafeInteger(body.id)) return fail(400);
-      const post = this.db.exec("SELECT box FROM posts WHERE id=? AND kind IN ('voice','image') AND duration=0",body.id).toArray()[0];
-      return post ? reply(post) : fail(404);
+      const post = this.db.exec("SELECT kind,author,duration,CASE WHEN duration=0 THEN box END AS box FROM posts WHERE id=?",body.id).toArray()[0];
+      if (!post || (post.duration && post.author === side)) return fail(404);
+      if (post.kind === "video") {
+        const video = this.db.exec("SELECT uid,size FROM videos WHERE post=?",body.id).one();
+        return reply({...video,partSize,box:post.box});
+      }
+      return !post.duration && ["voice","image"].includes(post.kind) ? reply({box:post.box}) : fail(404);
     }
     if (action !== "send") return fail(400);
     const {kind, box, duration} = body;
     if (![0,5,10,30,60].includes(duration)) return fail(400);
-    if (!["text","image","voice"].includes(kind) || typeof box !== "string" ||
-        box.length < 40 || box.length > (kind === "text" ? 14000 : 1740000) ||
+    if (!["text","image","voice","video"].includes(kind) || typeof box !== "string" ||
+        box.length < 40 || box.length > (kind === "video" ? 512 : kind === "text" ? 14000 : 1740000) ||
         /[^a-zA-Z0-9_-]/.test(box)) return fail(400);
-    if (room.bytes + box.length > 16 * 1024 * 1024 || room.lastId >= 1500) return fail(507);
+    if (room.bytes + box.length > maxRoom || room.lastId >= 1500) return fail(507);
     const id = room.lastId + 1;
+    if (kind === "video") {
+      const video = this.pendingVideo(body.uid,side,now);
+      if (!video) return fail(404);
+      const {count} = this.db.exec("SELECT COUNT(*) AS count FROM parts WHERE uid=?",video.uid).one();
+      if (count !== Math.ceil(video.size / partSize)) return fail(400);
+      this.db.exec("UPDATE videos SET post=?,deadline=NULL WHERE uid=?",id,video.uid);
+    }
     this.db.exec("INSERT INTO posts VALUES(?,?,?,?,?,?)",id, side, kind, now, box, duration);
     this.db.exec("UPDATE room SET expires=?, bytes=bytes+?, lastId=?",now + lifetime,box.length,id);
     // The original alarm checks the updated expiry before removing anything.

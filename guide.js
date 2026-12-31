@@ -24,8 +24,9 @@ const Guide = (() => {
       "Create your account, or tap Sign in if you have one. Keep your password to yourself.",
       "Type the shared code you agreed on. Read your letter and tap Open chat."
     ]],
-    ["Photos & voice", "Talk together", [
-      "Type a message and tap the pink arrow to send it. Tap the picture to pick a photo.",
+    ["Media & voice", "Talk together", [
+      "Type a message and tap the pink arrow to send it. Tap the picture marked Media to pick a photo.",
+      "Tap Media to pick a video up to 30 MB. You can watch it before sending.",
       "Tap the microphone to record for up to a minute. Tap the square to stop.",
       "Listen before you send. Tap the arrow to share it, or Discard to try again."
     ]],
@@ -86,7 +87,12 @@ const Guide = (() => {
     playing = clip;
     listen.setAttribute("aria-pressed","true");
     listen.querySelector("span").textContent = "Stop voice";
-    clip.onended = () => { if (playing === clip) stopSpeaking(); };
+    clip.onended = () => {
+      if (playing !== clip) return;
+      stopSpeaking();
+      // The recorded guide predates video. Read the new tip after the clip.
+      if (page === 4 && synth && window.SpeechSynthesisUtterance) speak([topics[4][2][1]]);
+    };
     const unavailable = () => {
       if (playing !== clip) return;
       stopSpeaking();
@@ -97,7 +103,7 @@ const Guide = (() => {
   }
 
   // Retain the local read-aloud option if a recording cannot load.
-  function speak() {
+  function speak(extra) {
     voiceError.textContent = "";
     const unavailable = "There’s no voice available here. You can still read each step above.";
     if (!synth || !window.SpeechSynthesisUtterance) {
@@ -107,7 +113,7 @@ const Guide = (() => {
     const [,heading,lines] = topics[page];
     const voices = synth.getVoices().filter(v => /^en[-_]/i.test(v.lang));
     const voice = voices.find(v => v.localService && v.default) || voices.find(v => v.localService) || voices[0];
-    const queue = [heading + ".", ...lines];
+    const queue = extra || [heading + ".", ...lines];
     function readLine() {
       if (!dialog.open || !queue.length) return stopSpeaking();
       const utterance = new SpeechSynthesisUtterance(queue.shift());
