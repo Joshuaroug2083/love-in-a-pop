@@ -12,7 +12,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Love in a Pop")]
 [assembly: AssemblyProduct("Love in a Pop")]
-[assembly: AssemblyVersion("1.0.1.0")]
+[assembly: AssemblyVersion("1.0.2.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace LoveInAPop
@@ -29,7 +29,7 @@ namespace LoveInAPop
         const string Updates = "https://joshuaroug2083.github.io/love-in-a-pop/#windows";
         readonly Account account;
         readonly string directory;
-        readonly NotifyIcon tray;
+        readonly ChatTray tray;
         readonly Button status;
         WebView2 view;
         CancellationTokenSource alerts;
@@ -89,9 +89,7 @@ namespace LoveInAPop
             var menu = new ContextMenuStrip();
             menu.Items.Add("Open Love in a Pop", null, delegate { Open(false); });
             menu.Items.Add("Quit", null, delegate { closing = true; Close(); });
-            tray = new NotifyIcon { Icon = Icon, Text = NameText, ContextMenuStrip = menu };
-            tray.MouseClick += (sender, e) => { if (e.Button == MouseButtons.Left) Open(false); };
-            tray.BalloonTipClicked += delegate { Open(true); };
+            tray = new ChatTray(Icon, NameText, menu, Open);
             Shown += delegate {
                 var area = Screen.FromControl(this).WorkingArea;
                 if (Height > area.Height) { Height = area.Height; Top = area.Top; }
@@ -176,7 +174,7 @@ namespace LoveInAPop
 #if LOCAL_TEST || LIVE_TEST
             testAlerts++;
 #else
-            tray.ShowBalloonTip(6000, NameText, "You have a new message. Open with your shared code.", ToolTipIcon.None);
+            tray.Alert(account.AlertTone);
 #endif
         }
 

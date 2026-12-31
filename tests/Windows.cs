@@ -111,6 +111,7 @@ namespace LoveInAPop
                 await other.Js("document.querySelector('.unseal').click()");
                 await other.WaitFor("!document.querySelector('#thread').hidden");
                 await Send("Hello from Windows");
+                await Js("const alertStyle=document.querySelector('#message-style'); alertStyle.value='crystal'; alertStyle.dispatchEvent(new Event('change'))");
                 await Js("const style=document.querySelector('#typing-style'); style.value='tick_002'; style.dispatchEvent(new Event('change')); LoveDevice.preference('secret','no')");
                 await Task.Delay(350);
                 if (!account.Preferences.Contains("tick_002") || account.Preferences.Contains("secret"))
@@ -127,10 +128,15 @@ namespace LoveInAPop
                 await other.WaitFor("document.querySelector('.receipt')?.getAttribute('aria-label')==='Delivered'");
                 for (int i=0; i<80 && testAlerts == 0; i++) await Task.Delay(100);
                 if (testAlerts != 1) throw new Exception("Expected one tray alert");
+                if (account.AlertTone != "crystal") throw new Exception("Wrong background tone");
+                foreach (var tone in new[]{"doublepop","bubbles","crystal","bounce","spark","pulse"})
+                    using (var file = ChatTray.Audio(tone))
+                        if (file == null || file.Length < 1000 || file.ReadByte() != 'R') throw new Exception("Missing WAV");
                 Console.WriteLine("Closing locked the app. A tray alert confirmed delivery without reading.");
                 Open(true);
                 await WaitFor(Gate + " && document.querySelector('#unlock button').textContent==='Unlock' && !document.querySelector('#secret').value && !document.querySelector('#app-options').hidden");
                 await WaitFor("document.querySelector('#typing-style').value==='tick_002'");
+                await WaitFor("document.querySelector('#message-style').value==='crystal'");
                 await Js("document.querySelector('#choose-chat').click()");
                 await WaitFor("document.querySelector('#shelf strong')?.textContent==='Jamie' && document.querySelector('#shelf .unread-count')?.textContent==='1'");
                 await other.Send("Another one");

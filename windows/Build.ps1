@@ -28,7 +28,8 @@ try {
         $flag = if ($Mode -eq "LocalTest") { "LOCAL_TEST" } else { "LIVE_TEST" }
         $options = @("/target:exe","/define:$flag","..\tests\Windows.cs")
     }
-    & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /optimize+ /platform:x64 /codepage:65001 /win32icon:heart.ico /win32manifest:App.manifest "/out:$out\LoveInAPop.exe" "/r:$out\$core" "/r:$out\$forms" /r:System.Net.Http.dll /r:System.Web.Extensions.dll /r:System.Security.dll @options App.cs Account.cs Inbox.cs
+    $tones = Get-ChildItem '..\alerts\raw\message_*.wav' | ForEach-Object { "/resource:$($_.FullName),$($_.Name)" }
+    & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /optimize+ /platform:x64 /codepage:65001 /win32icon:heart.ico /win32manifest:App.manifest "/out:$out\LoveInAPop.exe" "/r:$out\$core" "/r:$out\$forms" /r:System.Net.Http.dll /r:System.Web.Extensions.dll /r:System.Security.dll @options @tones App.cs Account.cs Inbox.cs ChatTray.cs
     if ($LASTEXITCODE) { throw "Windows compilation failed" }
     if ($Mode -ne "Release") {
         & ".\$out\LoveInAPop.exe"

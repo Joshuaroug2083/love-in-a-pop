@@ -117,12 +117,13 @@ public final class MainActivity extends Activity {
                         String result = vault.handle(data);
                         try {
                             org.json.JSONObject info = new org.json.JSONObject(result);
-                            if ("alerts".equals(new org.json.JSONObject(data).optString("op"))) {
+                            org.json.JSONObject input = new org.json.JSONObject(data);
+                            if ("sound".equals(input.optString("op"))) {
+                                boolean saved = InboxJob.choose(this,input.getString("choice"));
+                                result = info.put("seq",input.getInt("seq")).put("ok",saved).toString();
+                            } else if ("alerts".equals(input.optString("op"))) {
                                 org.json.JSONObject profile = vault.account();
-                                android.app.NotificationManager manager = getSystemService(android.app.NotificationManager.class);
-                                android.app.NotificationChannel channel = manager.getNotificationChannel("private-chat");
-                                boolean enabled = manager.areNotificationsEnabled() &&
-                                        (channel == null || channel.getImportance() != android.app.NotificationManager.IMPORTANCE_NONE);
+                                boolean enabled = InboxJob.enabled(this);
                                 if (profile.has("login") && enabled) {
                                     vault.registered(profile.getString("binding"),null);
                                     InboxJob.checkSoon(this,true);

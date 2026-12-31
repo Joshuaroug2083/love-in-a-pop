@@ -33,6 +33,8 @@ namespace LoveInAPop
         // these device options, separately from account credentials.
         static bool Allowed(string name, string value)
         {
+            if (name == "love-in-a-pop.message-style")
+                return value != null && Regex.IsMatch(value, @"\A(doublepop|bubbles|crystal|bounce|spark|pulse|silent)\z");
             if (name == "love-in-a-pop.typing-style")
                 return value != null && Regex.IsMatch(value, @"\A(soft|click_001|switch_001|tick_002|drop_002|glass_005|pluck_001)\z");
             return (name == "love-in-a-pop.sound" || name == "love-in-a-pop.typing-sound" ||
@@ -51,6 +53,14 @@ namespace LoveInAPop
         }
 
         public string Preferences { get { return json.Serialize(ReadPreferences()); } }
+        public string AlertTone {
+            get {
+                var prefs = ReadPreferences();
+                object value;
+                if (prefs.TryGetValue("love-in-a-pop.sound",out value) && (string)value == "off") return "silent";
+                return prefs.TryGetValue("love-in-a-pop.message-style",out value) ? (string)value : "doublepop";
+            }
+        }
 
         static string Field(Fields input, string key, string pattern)
         {

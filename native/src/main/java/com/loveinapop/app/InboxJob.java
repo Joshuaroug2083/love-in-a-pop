@@ -3,6 +3,8 @@ package com.loveinapop.app;
 import android.app.*;
 import android.app.job.*;
 import android.content.*;
+import android.media.AudioAttributes;
+import android.net.Uri;
 import org.json.*;
 import java.io.*;
 import java.net.URL;
@@ -134,15 +136,59 @@ public final class InboxJob extends JobService {
         }
     }
 
+    // Android fixes a channel's sound at creation. Keep stable, bounded channel
+    // IDs and resource names across app updates, including the silent choice.
+    enum Tone {
+        doublepop("Double pop",R.raw.message_doublepop),
+        bubbles("Bubbles",R.raw.message_bubbles),
+        crystal("Crystal",R.raw.message_crystal),
+        bounce("Bounce",R.raw.message_bounce),
+        spark("Spark",R.raw.message_spark),
+        pulse("Pulse",R.raw.message_pulse),
+        silent("Silent",0);
+        final String label;
+        final int resource;
+        Tone(String label,int resource) { this.label = label; this.resource = resource; }
+        String id() { return CHANNEL + "-" + name(); }
+    }
+
+    static boolean choose(Context context,String choice) {
+        Tone tone = Tone.valueOf(choice);
+        return context.getSharedPreferences("alerts",Context.MODE_PRIVATE).edit()
+                .putString("tone",tone.name()).commit();
+    }
+
+    static Tone selected(Context context) {
+        String name = context.getSharedPreferences("alerts",Context.MODE_PRIVATE).getString("tone","doublepop");
+        try { return Tone.valueOf(name); } catch (IllegalArgumentException invalid) { return Tone.doublepop; }
+    }
+
+    static boolean enabled(Context context) {
+        NotificationManager manager = context.getSystemService(NotificationManager.class);
+        NotificationChannel previous = manager.getNotificationChannel(CHANNEL);
+        NotificationChannel current = manager.getNotificationChannel(selected(context).id());
+        return manager.areNotificationsEnabled() &&
+                (previous == null || previous.getImportance() != NotificationManager.IMPORTANCE_NONE) &&
+                (current == null || current.getImportance() != NotificationManager.IMPORTANCE_NONE);
+    }
+
     static void show(Context context) {
         NotificationManager manager = context.getSystemService(NotificationManager.class);
-        if (!manager.areNotificationsEnabled()) return;
-        NotificationChannel channel = new NotificationChannel(CHANNEL, "Private messages", NotificationManager.IMPORTANCE_HIGH);
+        if (!enabled(context)) return;
+        Tone tone = selected(context);
+        NotificationChannel previous = manager.getNotificationChannel(CHANNEL);
+        int importance = previous == null ? NotificationManager.IMPORTANCE_HIGH : previous.getImportance();
+        if (previous != null && previous.getSound() == null) tone = Tone.silent;
+        NotificationChannel channel = new NotificationChannel(tone.id(), "Messages · " + tone.label, importance);
+        Uri uri = tone.resource == 0 ? null : Uri.parse("android.resource://" + context.getPackageName() +
+                "/raw/" + context.getResources().getResourceEntryName(tone.resource));
+        channel.setSound(uri,new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build());
         channel.setLockscreenVisibility(Notification.VISIBILITY_PRIVATE);
         manager.createNotificationChannel(channel);
         PendingIntent open = PendingIntent.getActivity(context,0,
                 new Intent(context, MainActivity.class).setAction(OPEN), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-        Notification alert = new Notification.Builder(context,CHANNEL)
+        Notification alert = new Notification.Builder(context,channel.getId())
                 .setSmallIcon(R.drawable.notice).setColor(0xffdc1654)
                 .setContentTitle("Love in a Pop").setContentText("You have a new message. Tap to unlock.")
                 .setCategory(Notification.CATEGORY_MESSAGE).setVisibility(Notification.VISIBILITY_PRIVATE)

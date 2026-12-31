@@ -10,12 +10,13 @@ if (!client || firebase.project_info.project_id != 'love-in-a-pop-2083') throw n
 android {
     namespace 'com.loveinapop.app'
     compileSdk 36
+    sourceSets.main.res.srcDir '../alerts'
     defaultConfig {
         applicationId 'com.loveinapop.app'
         minSdk 26
         targetSdk 36
-        versionCode 6
-        versionName '1.2.3'
+        versionCode 7
+        versionName '1.2.4'
         resValue 'string', 'google_app_id', client.client_info.mobilesdk_app_id
         resValue 'string', 'gcm_defaultSenderId', firebase.project_info.project_number
         resValue 'string', 'project_id', firebase.project_info.project_id

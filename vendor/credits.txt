@@ -32,3 +32,8 @@ Typing sound effects by Kenney, Interface Sounds 1.0, Creative Commons Zero (CC0
 https://kenney.nl/assets/interface-sounds · https://opengameart.org/content/interface-sounds
 https://creativecommons.org/publicdomain/zero/1.0/
 Original files in typing/ · click_001, tick_002, switch_001, drop_002, glass_005, pluck_001.
+
+Message notifications in alerts/raw/ · Double pop is the app’s original message.mp3 converted to WAV.
+The other effects use Kenney Interface Sounds 1.0 (CC0, links above), edited for length and rhythm
+and converted to 32 kHz mono WAV. Bubbles uses drop_004, Crystal uses glass_004, Bounce uses
+select_007, Spark uses confirmation_002 and Pulse uses toggle_002.

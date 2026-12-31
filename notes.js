@@ -73,6 +73,7 @@
   let previewNote;
   let previewing = false;
   let creatingLink = false;
+  let composingInvite = false;
 
   function changeMode(type) {
     if (type !== "letter" && !Rooms.hosted) {
@@ -159,7 +160,7 @@
 
   function editNote() {
     changeMode(mode);
-    heading.textContent = "Make it yours";
+    heading.textContent = composingInvite ? "New chat" : "Make it yours";
     result.hidden = true;
     form.hidden = false;
     composer.scrollTop = 0;
@@ -180,6 +181,12 @@
   });
   composer.addEventListener("close", () => {
     if (!composer.open) pass.value = "";
+    if (!composer.open && composingInvite && !previewing) {
+      composingInvite = false;
+      select("#invite-profile").hidden = true;
+      if (location.hash === "#app" && !select("#library-dialog").open && !select("#gate").open)
+        select("#library").click();
+    }
     if (!composer.open && location.hash === "#create") history.replaceState(null, "", location.pathname + location.search);
   });
   select(".close").addEventListener("click", () => composer.close());
@@ -224,7 +231,7 @@
       link.value = links.url;
       select("#return-link").hidden = !links.mine;
       myChat = links.mine || "";
-      select("#visit-mine").onclick = () => Rooms.goToChat(new URL(myChat).hash);
+      select("#visit-mine").onclick = () => Rooms.goToChat(new URL(myChat).hash,true,false,name,name);
       select("#preview").href = secured ? "#preview" : link.value;
       select("#recipient-name").textContent = name;
       heading.textContent = "Ready to send!";
@@ -291,9 +298,18 @@
 
   async function start() {
     await Rooms.restoreMobile();
-    Rooms.connect(display,() => {
+    Rooms.connect(display,username => {
+      composingInvite = true;
+      form.reset();
+      for (const field of [recipient,sender,message,pass]) field.setCustomValidity("");
+      message.dispatchEvent(new Event("input"));
+      link.value = myChat = "";
+      previewing = false;
+      previewNote = null;
+      select("#invite-profile").hidden = false;
+      select("#invite-profile").textContent = "Creating an invitation as " + username;
       changeMode("chat");
-      editNote();
+      result.hidden = true;
       openComposer();
     });
     if (Rooms.startOnPhone) Rooms.startApp();

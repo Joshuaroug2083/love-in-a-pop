@@ -357,11 +357,13 @@ body:has(#thread:not([hidden])) .home-help{display:none}
 .alert-settings .tip{margin:8px auto 0;line-height:1.4}
 .alert-settings .check{margin:0 auto 12px;justify-content:center;min-height:36px}
 .typing-options{display:flex;align-items:center;gap:8px;margin-bottom:12px}
-#typing-style,#preview-typing{border-radius:15px;font:inherit;min-height:44px;color:#931941}
-#typing-style{padding:6px 8px;min-width:0;flex:1;border:1px solid #ffc4d8;background:#fff7f9}
-#preview-typing{display:flex;flex:none;align-items:center;gap:4px;padding:5px 11px;font-size:15px}
-#preview-typing svg{width:16px;height:16px}
-#typing-status:empty{display:none}
+.typing-options :is(select,button){border-radius:15px;font:inherit;min-height:44px;color:#931941}
+.typing-options select{padding:6px 8px;min-width:0;flex:1;border:1px solid #ffc4d8;background:#fff7f9}
+.typing-options button{display:flex;flex:none;align-items:center;gap:4px;padding:5px 11px;font-size:15px}
+.typing-options svg{width:16px;height:16px}
+.alert-settings>label[for=message-style]{display:block;margin:6px 0 10px;text-align:left;color:#94113e}
+#message-sound-status:empty,#typing-status:empty{display:none}
+#message-sound-status{margin:-4px 0 10px}
 .love-sticker img{width:152px;height:152px;object-fit:cover;max-width:100%;border-radius:22px;border:3px solid #fff;box-shadow:0 2px 4px #963b6826}
 #sample .love-sticker img,#expressions-grid .love-sticker img{width:78px;height:78px;border-radius:16px}
 #single .love-sticker img{width:min(220px,60vw);height:min(220px,60vw)}
@@ -372,9 +374,9 @@ body:has(#thread:not([hidden])) .home-help{display:none}
 #name-settings .check{margin-block:6px}
 #name-settings #settings-status:empty{display:none}
 @media(max-width:365px){
-  #preview-typing svg{display:none}
-  #preview-typing{padding-inline:8px}
-  #typing-style{font-size:14px}
+  .typing-options svg{display:none}
+  .typing-options button{padding-inline:8px}
+  .typing-options select{font-size:14px}
 }
 #manage-alerts{padding:9px 12px;font-size:15px}
 .bubble footer small{overflow-wrap:anywhere}
@@ -395,6 +397,20 @@ body:has(#thread:not([hidden])) .home-help{display:none}
 .return-help{display:block;text-align:center}
 #app-options details[open]{margin-bottom:8px}
 #app-options .secondary{margin:8px auto}
+#gate-title{overflow-wrap:anywhere;padding:0 6px}
+.gate-shortcuts{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0 3px}
+.gate-shortcuts :is(#app-create,#choose-chat),#ready-chats{
+  flex:1;min-height:44px;white-space:nowrap;border-radius:14px;background:#ffe3ed;
+  text-decoration:none;color:#98143f;font-size:16px;font-weight:550;padding:0 8px;line-height:1.2;
+}
+.gate-shortcuts button:hover,#ready-chats:hover{background:#ffd4e4}
+#ready-chats{padding:0 14px;margin:4px 0}
+#invite-profile{text-align:center;margin:0 auto 14px}
+#library-dialog #new-chat{margin:10px auto 0;min-height:44px}
+#shelf .chat-row small{line-height:1.4}
+#thread header #back-chats{margin-left:-6px}
+#thread header #back-chats svg{width:22px}
+@media(max-width:420px){#thread header>svg{display:none!important}}
 .get-app{display:inline-flex;align-items:center;min-height:44px;padding:0 .65em;color:#a61a4c;font-size:16px;text-underline-offset:.24em}
 :is(.phone,.windows) .get-app{display:none}
 .utilities{flex-wrap:wrap}

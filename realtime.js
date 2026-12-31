@@ -186,9 +186,19 @@ function watchChat({room,ticket,changed,ended,relock,presence,incoming}) {
 
 // Prime Web Audio during the deliberate unlock gesture. Only the sound preference
 // persists. Message alerts are separate from voice notes and device volume.
-function createMessageSound(button) {
+function createMessageSound(button,saveNative) {
   const key = "love-in-a-pop.sound";
-  let muted = false, context, clip, playing, last = 0;
+  let muted = false, context, playing, last = 0, playId = 0;
+  const messageKey = "love-in-a-pop.message-style";
+  const messageStyle = document.querySelector("#message-style");
+  const messagePreview = document.querySelector("#preview-message");
+  const messageFeedback = document.querySelector("#message-sound-status");
+  const messageFiles = new Set(Array.from(messageStyle.options,o=>o.value));
+  const clips = new Map();
+  try {
+    const previous = localStorage.getItem(messageKey);
+    if (messageFiles.has(previous)) messageStyle.value = previous;
+  } catch {}
   let typeTimer, keyPress, typing = false, quietKeys = false;
   const keysButton = document.querySelector("#typing-sound");
   const typingKey = "love-in-a-pop.typing-sound";
@@ -218,6 +228,23 @@ function createMessageSound(button) {
     button.setAttribute("aria-pressed",String(!muted));
     button.title = muted ? "Turn sounds on and preview" : "Mute messages and typing";
     button.querySelector("span").textContent = muted ? "Muted" : "Sound";
+    messagePreview.disabled = messageStyle.value === "silent";
+    messageFeedback.textContent = muted ? "All chat sounds are muted. Preview still works." :
+      messagePreview.disabled ? "Messages arrive without a sound." : "";
+  }
+  function saveAlert() {
+    saveNative?.(muted ? "silent" : messageStyle.value);
+  }
+  function loadMessage(name) {
+    if (!context || !messageFiles.has(name) || name === "silent") return;
+    if (!clips.has(name)) {
+      const request = fetch("alerts/raw/message_"+name+".wav")
+        .then(r=>{ if (!r.ok) throw Error(); return r.arrayBuffer(); })
+        .then(bytes=>context.decodeAudioData(bytes))
+        .catch(()=>{ clips.delete(name); });
+      clips.set(name,request);
+    }
+    return clips.get(name);
   }
   function loadStyle(name) {
     if (!context || !files.has(name) || buffers.has(name)) return;
@@ -235,22 +262,35 @@ function createMessageSound(button) {
       context ??= new Engine();
       if (context.state !== "running") context.resume().catch(() => {});
       if (preview || !quietKeys) loadStyle(styles.value);
-      clip ??= fetch("message.mp3").then(r => r.arrayBuffer())
-        .then(bytes => context.decodeAudioData(bytes))
-        .catch(() => { clip = null; });
+      loadMessage(messageStyle.value);
     } catch { /* Visual updates still work if audio is unavailable. */ }
   }
   async function play(preview = false) {
-    if (muted || (!preview && Date.now()-last < 550)) return;
-    last = Date.now();
-    const buffer = await clip;
-    if (!buffer || muted || context.state !== "running") return;
-    playing?.stop();
+    if (messageStyle.value === "silent" || (!preview && (muted || Date.now()-last < 550))) return;
+    if (!preview) last = Date.now();
+    stopPreview();
+    const id = playId;
+    prime(preview);
+    const buffer = await loadMessage(messageStyle.value);
+    if (id !== playId || (!preview && muted)) return;
+    if (!buffer || !context || context.state === "closed") {
+      if (preview) messageFeedback.textContent = "Couldn’t load that sound. Try again.";
+      return;
+    }
     playing = context.createBufferSource();
     playing.buffer = buffer;
     playing.connect(context.destination);
     playing.start();
   }
+  messageStyle.onchange = () => {
+    stopPreview();
+    try { localStorage.setItem(messageKey,messageStyle.value); } catch {}
+    window.LoveDevice?.preference?.(messageKey,messageStyle.value);
+    label();
+    saveAlert();
+    if (!muted) play(true);
+  };
+  messagePreview.onclick = () => play(true);
   // A short, damped tap followed by the quieter key release. Timing is
   // invented here on the listener's device, independent of actual keystrokes.
   function press() {
@@ -286,6 +326,9 @@ function createMessageSound(button) {
     return source;
   }
   function stopPreview() {
+    playId++;
+    playing?.stop();
+    playing = null;
     previewId++;
     clearTimeout(previewTimer);
     sample?.stop();
@@ -348,10 +391,11 @@ function createMessageSound(button) {
     try { localStorage.setItem(key,muted ? "off" : "on"); } catch {}
     window.LoveDevice?.preference?.(key,muted ? "off" : "on");
     label();
-    if (muted) playing?.stop();
+    saveAlert();
+    if (muted) stopPreview();
     else { prime(); play(true); }
     updateKeys();
   };
   label();
-  return {prime,play,setTyping,stop() { setTyping(false); playing?.stop(); }};
+  return {prime,play,setTyping,saveAlert,stop() { setTyping(false); stopPreview(); }};
 }

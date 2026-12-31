@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-windows-version="1.0.1">
+<html lang="en" data-windows-version="1.0.2">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -18,17 +18,17 @@
   <link rel="icon" href="heart.svg" type="image/svg+xml">
   <link rel="stylesheet" href="love.css?v=7">
   <script defer src="love.js?v=7"></script>
-  <link rel="stylesheet" href="thread.css?v=22">
+  <link rel="stylesheet" href="thread.css?v=23">
   <script defer src="voice.js?v=1"></script>
   <script defer src="expressions.js?v=2"></script>
   <script defer src="writing.js?v=2"></script>
-  <script defer src="guide.js?v=17"></script>
+  <script defer src="guide.js?v=18"></script>
   <script defer src="storage.js?v=11"></script>
-  <script defer src="realtime.js?v=15"></script>
+  <script defer src="realtime.js?v=16"></script>
   <script defer src="replies.js?v=14"></script>
   <script defer src="receipts.js?v=12"></script>
-  <script defer src="private.js?v=22"></script>
-  <script defer src="notes.js?v=12"></script>
+  <script defer src="private.js?v=23"></script>
+  <script defer src="notes.js?v=13"></script>
 </head>
 <body>
 <svg class="templates" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -281,6 +281,7 @@
       </g>
     </svg>
     <h2 id="compose-title">Make it yours</h2>
+    <p id="invite-profile" class="tip" hidden></p>
     <form id="compose" autocomplete="off">
       <div class="modes" role="group" aria-label="Letter type">
         <button type="button" data-mode="letter" aria-pressed="true">Letter</button>
@@ -330,9 +331,10 @@
       <p id="feedback" role="status"></p>
       <button type="button" data-guide="1" id="explain-share">How do I share this?</button>
       <div id="return-link" hidden>
-        <strong>Your chat is saved in My chats.</strong>
-        <p class="tip">Share the chat code separately. Keep your own account password private.</p>
+        <strong>Your chat is ready, even before they join.</strong>
+        <p class="tip">Send them the link and tell them the code separately. Use My chats to see when they’ve joined.</p>
         <button type="button" id="visit-mine">Open my chat →</button>
+        <button type="button" id="ready-chats">My chats</button>
       </div>
       <div class="options">
         <button type="button" id="edit">Edit note</button>
@@ -376,9 +378,9 @@
     <button type="button" data-guide="6" class="help corner">Help</button>
     <h2 id="library-title">My chats</h2>
     <p id="profile-name" class="intro"></p>
+    <button class="primary" type="button" id="new-chat">＋ New chat</button>
     <div id="shelf"></div>
     <p class="sr-only" role="status" id="unread-status"></p>
-    <button class="primary" type="button" id="new-chat">Create an invite</button>
     <div class="options">
       <button id="logout" type="button">Sign out</button>
       <button id="remove-profile" type="button" hidden>Delete account</button>
@@ -406,16 +408,19 @@
       <use href="#red" y="26" width="100" height="100"/>
       <path d="M47 73a7 7 0 1 1 6 0l2 12H45Z" fill="white"/>
     </svg>
-    <h2 id="gate-title">Just us two</h2>
+    <h2 id="gate-title" dir="auto">Just us two</h2>
     <form id="unlock" autocomplete="off">
       <label for="secret">Your shared code</label>
-      <input type="password" id="secret" placeholder="The phrase you agreed on" maxlength="100" autocomplete="off" required>
+      <input type="password" id="secret" placeholder="The phrase you agreed on" maxlength="100" autocomplete="off" autocapitalize="none" spellcheck="false" required>
       <p id="gate-account" class="tip"></p>
       <p role="status" class="tip" id="gate-status"></p>
       <button type="submit" class="primary">Unlock</button>
     </form>
-    <div class="gate-actions">
+    <div class="gate-shortcuts">
       <button type="button" id="choose-chat" hidden>My chats</button>
+      <button type="button" id="app-create">＋ New chat</button>
+    </div>
+    <div class="gate-actions">
       <button type="button" id="switch-account">Sign out</button>
       <a class="app-updates" href="https://joshuaroug2083.github.io/love-in-a-pop/android/?from=app">App updates</a>
     </div>
@@ -426,7 +431,6 @@
         <input type="url" id="paste-link" autocomplete="off" placeholder="Paste your chat link here">
         <button type="button" id="paste-invite" class="secondary">Open invitation</button>
       </details>
-      <button type="button" id="app-create">Create an invite</button>
     </div>
   </div>
 </dialog>
@@ -477,6 +481,22 @@
       <button class="primary" type="submit">Save changes</button>
     </form>
     <div class="alert-settings">
+      <label for="message-style">Message notification sound</label>
+      <div class="typing-options">
+        <select id="message-style">
+          <option value="doublepop">Double pop</option>
+          <option value="bubbles">Bubbles</option>
+          <option value="crystal">Crystal</option>
+          <option value="bounce">Bounce</option>
+          <option value="spark">Spark</option>
+          <option value="pulse">Pulse</option>
+          <option value="silent">Silent</option>
+        </select>
+        <button type="button" id="preview-message" class="secondary" aria-label="Preview message sound">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6 4v16l13-8Z"/></svg>Preview
+        </button>
+      </div>
+      <p id="message-sound-status" class="tip" role="status"></p>
       <label class="check"><input type="checkbox" id="typing-sound" checked>Play a sound when they type</label>
       <div class="typing-options">
         <select id="typing-style" aria-label="Typing sound">
@@ -503,6 +523,9 @@
 <section id="thread" aria-labelledby="thread-title" hidden>
   <div class="chat-paper">
     <header>
+      <button type="button" id="back-chats" title="My chats" aria-label="My chats">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 5-7 7 7 7m-7-7h18"/></svg>
+      </button>
       <svg viewBox="0 0 100 100" aria-hidden="true"><use href="#red" width="100" height="100"/></svg>
       <div><h1 id="thread-title" dir="auto">Just us two</h1>
         <small id="connection" role="status">Connecting…</small></div>
@@ -513,6 +536,7 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5h.01M12 12h.01M12 19h.01" stroke-width="4"/></svg>
       </button>
       <nav id="chat-menu" aria-label="Chat controls" hidden>
+        <button id="another-chat" type="button" aria-haspopup="dialog">＋ New chat</button>
         <button id="chat-settings" type="button" aria-haspopup="dialog">Chat settings</button>
         <button id="change-code" type="button" aria-haspopup="dialog">Change code</button>
         <button type="button" id="storage" aria-haspopup="dialog">Storage</button>

@@ -36,7 +36,9 @@ const Guide = (() => {
       "Your name stays hidden, but there are only two of you. They could still guess or take a screenshot."
     ]],
     ["Return or end", "Come back later", [
-      "Tap Lock when you leave. Sign in to My chats, pick your chat and type the shared code to return.",
+      "Tap Lock when you leave. To return, tap My chats, choose the right name, then enter the code you agreed on with that person.",
+      "Want to talk to someone else? Tap the back arrow, then New chat. Use the same account and send a fresh link. Share the new code separately.",
+      "Waiting to join means they haven’t unlocked your invite yet. You can already send messages. Joined means they got in.",
       "Look for their name in My chats. If they left their name blank, choose Anonymous. Open an older Private invitation once to refresh its name.",
       "The chat with the newest message comes first. The pink number beside each name tells you how many messages you haven’t read.",
       "Tap the three dots at the top, then Chat settings. Change the name they see or choose Anonymous. Give them a nickname that only you can see. Tap Save changes.",
@@ -49,7 +51,8 @@ const Guide = (() => {
       "One tick means sent. Two ticks mean delivered. Two pink ticks mean read. A view-once message disappears when opened.",
       "Swipe right or tap the curved arrow to reply. Tap the three dots on your message to edit or delete it.",
       "Tap the smiley face for emojis and stickers. In Chat settings you can turn spelling help on or off.",
-      "You’ll hear soft taps when they type. Tap the three dots at the top, then Chat settings. Choose a typing sound and tap Preview to listen. You can turn it off here too.",
+      "Tap the three dots at the top, then Chat settings. Choose a message notification sound and tap Preview to hear it. Pick Silent for quiet messages.",
+      "You’ll hear soft taps when they type. You can preview a different typing sound or turn it off in the same place.",
       "Refreshing this tab can remember your sign-in for a day. You still need the shared code. Tap Lock when you leave."
     ]]
   ];

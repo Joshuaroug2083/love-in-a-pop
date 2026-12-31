@@ -238,7 +238,7 @@ with sync_playwright() as engine:
         g.evaluate("()=>{const m=JSON.parse(localStorage.mock);delete m.last;localStorage.mock=JSON.stringify(m)}")
         with g.expect_navigation():
             clicked(g,'#lock')
-        expect(g.locator('#app-options')).to_be_hidden()
+        expect(g.locator('#app-options')).to_be_visible()
         expect(g.locator('#account')).to_be_hidden()
         expect(g.locator('#secret')).to_be_empty()
         waitFor(g,'#secret')

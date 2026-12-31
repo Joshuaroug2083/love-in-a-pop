@@ -14,7 +14,7 @@ Choose **Copy link**, paste into a private conversation and send. Communicate th
 
 ## Windows
 
-[Download Love in a Pop for Windows](https://joshuaroug2083.github.io/love-in-a-pop/downloads/Love-in-a-Pop.msi?v=1.0.1) · [Open in a browser](https://love-in-a-pop.joshuaredeem.workers.dev/#app)
+[Download Love in a Pop for Windows](https://joshuaroug2083.github.io/love-in-a-pop/downloads/Love-in-a-Pop.msi?v=1.0.2) · [Open in a browser](https://love-in-a-pop.joshuaredeem.workers.dev/#app)
 
 Open the MSI on Windows 10 or 11 x64 with .NET Framework 4.8 and WebView2 Runtime. It installs for the current user and adds desktop and Start menu shortcuts. The MSI is unsigned. Open the pink heart, choose **My chats** and sign in with your Android username and password. Use the same shared code. For a new chat, choose **Paste an invitation** and press Ctrl+V. In a chat, Enter sends and Shift+Enter adds a line.
 
@@ -32,7 +32,7 @@ With the local Worker on 127.0.0.1 port 8799, run `.\windows\Build.ps1 -Mode Loc
 
 [Get the Android app](https://joshuaroug2083.github.io/love-in-a-pop/android/) or [find your chat again](https://joshuaroug2083.github.io/love-in-a-pop/help/).
 
-Open an invitation, paste one on the first screen, or select **My chats**. Use the same account you used in the browser. On your own phone, choose **Remember my sign-in** to return to your last unlocked chat with just the shared code. Android stores the account login proof, bookmark key and limited inbox information under an Android Keystore key. The app never saves the account password or shared code. **Lock** closes the chat. **Sign out** removes the remembered account and cancels background checks.
+Open an invitation, paste one on the first screen, or select **My chats**. Use the same account you used in the browser. On your own phone, choose **Remember my sign-in** to pick a chat and unlock it with its shared code. Android stores the account login proof, bookmark key and limited inbox information under an Android Keystore key. The app never saves the account password or shared code. **Lock** closes the chat. **Sign out** removes the remembered account and cancels background checks.
 
 Allow notifications for private alerts without message previews. With a remembered sign-in, Firebase Cloud Messaging delivers high-priority alerts when the receiving chat is away. Each alert carries a random installation binding and timestamp. The device checks for unread messages and confirms delivery separately. Android keeps a 15-minute fallback for missed pushes and devices without Google Play services. Data saver, battery limits and force-stopping the app can postpone it. Opening the app requires internet. The APK uses Android System WebView to load the private site. Keep WebView up to date.
 
@@ -40,7 +40,9 @@ Starting with version 1.2, the Android app checks for a newer signed release whe
 
 Builds through 1.2.0 share the same unversioned Android bridge. The hosted app offers **Update now** on launch and remembers a dismissal for 24 hours. The link opens the official download page on 1.0 and 1.1 and the native check on 1.2.0. Starting in 1.2.1 the bridge reports the build number. From 1.2.2 the WebView also identifies the build in the user agent, so a delayed account reply can’t trigger the older reminder. Only the built-in updater prompts on these builds. Ordinary web visitors do not see the Android reminder.
 
-The Android code screen uses the chat selected by a notification, the last available chat or the account’s only chat. If several chats are possible, choose one explicitly. Only that chat checks the shared code. **My chats** always opens the list.
+The code screen opens the chat selected by a notification or the account’s only chat. When you have several chats, choose a name in **My chats**. Only the selected conversation checks the shared code.
+
+Choose **＋ New chat** from the code screen, **My chats** or the three-dot menu to invite another person using the same account. Each invitation has its own link, code and separate message history. Use **Open my chat** immediately. **Waiting to join** means the second account has yet to unlock the invite. **Joined** confirms it has connected. If you open the link you sent, a matching bookmark takes you to your side. A browser tab restored after refresh can reopen only that chat until you sign in again.
 
 ## Chat settings
 
@@ -52,7 +54,7 @@ Typing taps run locally from the presence indicator. Switch them off in Chat set
 
 ## Use a chat
 
-Sign in through **My chats** to return. The person who created the thread can copy the invite again. Each participant needs the shared code to unlock the thread. There is no email, password reset or code recovery. Choose **Change code** under the other person’s name to change the phrase for both participants. Agree on it outside the chat first. The app checks the old code and asks for the replacement twice. Both people need the new code to reopen the conversation. Either participant can choose **End chat** and confirm to remove it from both accounts. An account with no chats can be deleted from **My chats**.
+Sign in through **My chats** to return. The creator can copy the invite again until the second account joins. Each participant needs the shared code to unlock the thread. There is no email, password reset or code recovery. Choose **Change code** in the three-dot menu to change the phrase for both participants. Agree on it outside the chat first. The app checks the old code and asks for the replacement twice. Both people need the new code to reopen the conversation. Either participant can choose **End chat** and confirm to remove it from both accounts. An account with no chats can be deleted from **My chats**.
 
 In a browser, after you unlock a chat, refreshing it in the same tab asks for the shared code only. The app saves a room-specific sign-in token in session storage for up to 24 hours. It does not save your password, the shared code or decryption keys. **Lock** or **Sign out** clears the remembered sign-in. A fresh tab, expired sign-in or browser that blocks storage may require both steps again.
 
@@ -66,7 +68,7 @@ In **My chats** and inside the conversation, the creator sees the recipient name
 
 Swipe right or tap the curved arrow on a regular message or attachment. Tap the quote in a reply to find the original. View-once messages cannot be quoted. A reply references the original by ID, so removing an attachment removes its preview too.
 
-Incoming messages play a short double pop while the chat is open and audio is allowed. Tap **Sound** to mute. Tap **Muted** to preview the sound and turn it back on. Only the preference is stored across sessions. Closed tabs receive no alerts.
+In **Chat settings**, choose **Message notification sound** and tap **Preview**. Double pop is the default. Bubbles, Crystal, Bounce, Spark and Pulse use CC0 effects by Kenney. **Silent** mutes message alerts independently of typing sounds. **Sound** in the menu mutes both. The choice applies to all chats on this device. Android 1.2.4 and Windows 1.0.2 also use that choice for background alerts, subject to system settings. Browser alerts require an open tab and audio permission.
 
 Tap the picture icon for a photo or a video up to **30 MB** (30,000,000 bytes). Preview it and add a caption of up to 500 characters. Tap the arrow to send or the trash can to choose again. View-once captions are released with their attachment and removed with it. Videos keep their original size and sound. Tap **Play video** to download a clip. Playback depends on both browsers supporting the format. MP4 with H.264 is a good choice. The browser reduces photos to JPEG. Tap the timer to choose a view-once duration.
 
@@ -74,7 +76,7 @@ Tap the microphone to start a voice note of up to 60 seconds. Pause and resume, 
 
 Open the smiley face for emoji and five sticker packs, including **Kisses**. English spelling suggestions use a local dictionary, and automatic corrections offer Undo. Change these options in **Chat settings**. Artwork, typing effects and dictionary attribution are in [credits](vendor/credits.txt).
 
-The typing sound starts on **Soft taps**. Open **Chat settings**, choose a sound and tap **Preview** to listen. Six additional CC0 effects from Kenney are bundled with the app. The selection saves on this device. Windows 1.0.1 keeps this setting, the mute switches and spelling preferences when the private window closes.
+The typing sound starts on **Soft taps**. Open **Chat settings**, choose a sound and tap **Preview** to listen. Six additional CC0 effects from Kenney are bundled with the app. The selection saves on this device. Windows 1.0.1 and newer keep this setting, the mute switches and spelling preferences when the private window closes.
 
 Use a message’s three dots to edit your own regular text or delete your own post for everyone. Delete for me hides a message on your account without freeing shared space. A device that already viewed it may have a copy.
 
@@ -100,7 +102,7 @@ Each room and account uses a SQLite-backed Durable Object. The client encrypts v
 
 Use Node.js 22.19 or newer and a compatible Wrangler 4 installation. From the project root, run `node build.mjs`, then `wrangler dev --local --port 8799`. Open [the local editor](http://127.0.0.1:8799/#create). Rebuild after changing browser files.
 
-Run `python tests/mobile.py`, `python tests/letter.py`, `python tests/guide.py`, `python tests/chat.py` and `python tests/video.py` with Playwright and Chromium installed. Add `sender` to the chat test to exercise ending a thread as its creator. Tests use local storage, simulated microphone audio and a generated silent video. The chat test transfers a full 30 MB file between two browser sessions. Run `python tests/video.py --capacity` locally to write about 520 MB of test data, check the media limit and verify text can still be sent. The test removes its temporary chat.
+Run `python tests/multiple.py`, `python tests/mobile.py`, `python tests/letter.py`, `python tests/guide.py`, `python tests/chat.py` and `python tests/video.py` with Playwright and Chromium installed. Add `sender` to the chat test to exercise ending a thread as its creator. Tests use local storage, simulated microphone audio and a generated silent video. The chat test transfers a full 30 MB file between two browser sessions. Run `python tests/video.py --capacity` locally to write about 520 MB of test data, check the media limit and verify text can still be sent. The test removes its temporary chat.
 
 For this deployment, `node build.mjs` and `wrangler deploy` publish the Worker. GitHub Pages publishes the root of `main`. For a fork, configure your own Worker name, rate-limit namespaces, and URLs in the frontend before deploying.
 

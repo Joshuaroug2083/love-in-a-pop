@@ -63,8 +63,10 @@ def check_composer(a,b,out):
     a.click('#send-now')
     expect(b.locator('.bubble .love-sticker')).to_contain_text('Behave')
     b.locator('.bubble .love-sticker svg').wait_for()
-    b.wait_for_timeout(300)
-    assert b.locator('.bubble .love-sticker svg').evaluate('e=>e.getBBox().width>0')
+    for _ in range(80):
+        if b.locator('.bubble .love-sticker svg').evaluate('e=>e.getBBox().width>0'): break
+        b.wait_for_timeout(100)
+    else: raise AssertionError('Received sticker artwork did not load')
     a.locator('.bubble:has(.love-sticker) .message-menu').click()
     a.click('#post-remove')
     a.click('#post-form .primary')

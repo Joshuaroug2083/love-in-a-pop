@@ -83,7 +83,8 @@ def test_storage():
         data = call(side, "list", {"activity": True})
         assert not data["more"] and len(data["chats"]) == 1
         item = data["chats"][0]
-        assert set(item) <= {"entry","room","added","nameBox","lastAt","unread"}
+        assert set(item) <= {"entry","room","added","nameBox","lastAt","unread","joined","labels"}
+        assert item["joined"]
         return item
     ours, theirs = activity(owner), activity(guest)
     assert ours["unread"] == theirs["unread"] == 1

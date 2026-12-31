@@ -360,7 +360,7 @@ export class LetterRoom extends DurableObject {
                MAX(p.at) AS lastAt
         FROM posts p ${receipts ? "LEFT JOIN receipts r ON r.post=p.id" : ""}
         WHERE p.kind!='gone'${visible}`,...args).one();
-      return {...totals,labels:this.labelsFor(user === room.creator ? "owner" : "guest")};
+      return {...totals,joined:!!room.partner,labels:this.labelsFor(user === room.creator ? "owner" : "guest")};
     }
     if (receivedAt) {
       // The device received the push. Confirm only the incoming messages
@@ -475,7 +475,10 @@ export class LetterRoom extends DurableObject {
       }
       const resumeUntil = room.owner && !grant && validKey(body.remember) ? now + 86400000 : null;
       if (resumeUntil) this.grant(body.remember,"tab",user,side,resumeUntil);
-      if (joining) await this.env.PROFILES.getByName(user).store(this.ctx.id.toString(),body.bookmark);
+      if (joining) {
+        await this.env.PROFILES.getByName(user).store(this.ctx.id.toString(),body.bookmark);
+        this.refreshLists(room.creator);
+      }
       return reply({intro, names, side, labels:room.owner ? this.labelsFor(side) : undefined,
         chat: !!room.owner, once: !!room.onceOnly,resumeUntil,lastId:room.lastId});
     }
