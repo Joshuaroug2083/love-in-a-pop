@@ -291,3 +291,9 @@ body:has(#thread:not([hidden])) .home-help{display:none}
   #lifetime{padding-inline:6px}
   #thread .help{padding-inline:3px}
 }
+
+#thread header>div{min-width:0}
+#thread header button{flex:none;white-space:nowrap}
+#thread-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 2px}
+.bubble footer small{overflow-wrap:anywhere}
+#thread .bubble .reply{flex:none}

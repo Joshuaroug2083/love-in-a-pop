@@ -271,7 +271,8 @@ export class LetterRoom extends DurableObject {
     const user = req.headers.get("X-User");
     const hasEntry = typeof body.bookmark === "string" && /^[A-Za-z0-9_-]{40,2400}$/.test(body.bookmark);
     if (action === "create") {
-      const {owner, guest, intro, once} = body;
+      const {owner, guest, intro, once, names} = body;
+      if (names != null && (!owner || typeof names !== "string" || !/^[A-Za-z0-9_-]{40,1024}$/.test(names))) return fail(400);
       if (owner && (!user || !hasEntry)) return fail(401);
       if (!validKey(guest) || (owner !== null && (!validKey(owner) || owner === guest)) ||
           typeof once !== "boolean" || (!owner && !once) ||
@@ -280,6 +281,11 @@ export class LetterRoom extends DurableObject {
       this.db.exec("CREATE TABLE room (owner TEXT, guest TEXT, intro TEXT, onceOnly INTEGER, expires INTEGER, bytes INTEGER, lastId INTEGER, failures INTEGER, reset INTEGER, creator TEXT, partner TEXT, revision INTEGER)");
       this.db.exec("INSERT INTO room VALUES(?,?,?,?,?,0,0,0,0,?,NULL,0)",owner, guest, intro, Number(once), expires, owner ? user : null);
       if (owner) this.db.exec("CREATE TABLE posts (id INTEGER PRIMARY KEY, author TEXT, kind TEXT, at INTEGER, box TEXT, duration INTEGER)");
+      // The chat's encrypted display names survive a one-time opening letter.
+      if (names) {
+        this.db.exec("CREATE TABLE names (box TEXT)");
+        this.db.exec("INSERT INTO names VALUES(?)",names);
+      }
       await this.ctx.storage.setAlarm(expires);
       if (owner) await this.env.PROFILES.getByName(user).store(this.ctx.id.toString(),body.bookmark);
       return reply({id: this.ctx.id.toString()});
@@ -324,6 +330,7 @@ export class LetterRoom extends DurableObject {
       }
     }
     if (action === "open") {
+      const names = room.owner && this.exists("names") ? this.db.exec("SELECT box FROM names").one().box : null;
       const intro = room.onceOnly && side === "owner" ? null : room.intro;
       if (room.onceOnly && side === "guest" && intro) {
         if (room.owner) this.db.exec("UPDATE room SET intro=NULL");
@@ -335,7 +342,7 @@ export class LetterRoom extends DurableObject {
       const resumeUntil = room.owner && !grant && validKey(body.remember) ? now + 86400000 : null;
       if (resumeUntil) this.grant(body.remember,"tab",user,side,resumeUntil);
       if (joining) await this.env.PROFILES.getByName(user).store(this.ctx.id.toString(),body.bookmark);
-      return reply({intro, side, chat: !!room.owner, once: !!room.onceOnly,resumeUntil,lastId:room.lastId});
+      return reply({intro, names, side, chat: !!room.owner, once: !!room.onceOnly,resumeUntil,lastId:room.lastId});
     }
     if (!room.owner) return fail(403);
 

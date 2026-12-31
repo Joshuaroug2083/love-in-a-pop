@@ -14,8 +14,8 @@ function createReplies({stream,input,canReply}) {
     const line = document.createElement("span");
     line.dir = "auto";
     if (original) {
-      name.textContent = editing ? (original.mine ? "Replying to yourself" : "Replying to them") :
-        (original.mine ? "You" : "Them");
+      name.textContent = editing ? (original.mine ? "Replying to yourself" : "Replying to " + original.peerName) :
+        (original.mine ? "You" : original.peerName);
       line.textContent = original.summary;
     } else {
       name.textContent = "Original message removed";
@@ -89,7 +89,7 @@ function createReplies({stream,input,canReply}) {
   return {
     get id() { return selected; },
     reset,
-    decorate(bubble,post,mine,body,time) {
+    decorate(bubble,post,mine,body,time,peerName) {
       if (post.duration) return;
       if (post.replyTo) {
         const quote = document.createElement("button");
@@ -101,7 +101,7 @@ function createReplies({stream,input,canReply}) {
         bubble.prepend(quote);
       }
       const summary = types[post.kind] || body.replace(/\s+/g," ").trim().slice(0,160);
-      originals.set(post.id,{bubble,mine,summary});
+      originals.set(post.id,{bubble,mine,summary,peerName});
       const footer = document.createElement("footer");
       const button = document.createElement("button");
       button.className = "reply";

@@ -302,6 +302,7 @@ const Rooms = (() => {
     const {id} = await api("create",{
       guest:await hash(await k.proof(guest)),owner:owner ? await hash(await k.proof(owner)) : null,
       bookmark:owner ? await bookmark(salt,owner,"mine","For " + note.name,guest) : null,
+      names:owner ? await seal(k.key,"chat-names",JSON.stringify({name:note.name,from:note.from || ""})) : null,
       intro:await seal(k.key,"letter",JSON.stringify(note)),once
     });
     const link = (type,secret) => location.origin + "/#" + type + "=" + [id,salt,secret].join(".");
@@ -361,6 +362,29 @@ const Rooms = (() => {
     return true;
   }
 
+  async function peerName(room,names,note) {
+    const owner = room.side === "owner";
+    const fallback = owner ? "Recipient" : "Anonymous";
+    try {
+      const labels = names ? JSON.parse(decoder.decode(await read(room.key,"chat-names",names))) : note;
+      let value = owner ? labels?.name : labels?.from;
+      if (!labels && room.tab?.alias) {
+        value = decoder.decode(await read(room.key,"peer-name",room.tab.alias));
+      } else if (!labels && owner && account) {
+        // An older single-use greeting may already be gone. The sender's
+        // encrypted bookmark still has the original "For <recipient>" title.
+        const {chats} = await api("list");
+        const saved = chats.find(item => item.room === room.id);
+        if (saved) {
+          const entry = JSON.parse(decoder.decode(await read(account.key,"bookmark",saved.entry)));
+          if (entry.type === "mine" && entry.title?.startsWith("For ")) value = entry.title.slice(4);
+        }
+      }
+      if (typeof value === "string" && value.trim()) return value.trim().slice(0,32);
+    } catch { /* Unavailable legacy labels must not prevent opening the chat. */ }
+    return fallback;
+  }
+
   async function enter(code) {
     const status = $("#gate-status");
     const submit = unlock.querySelector("button");
@@ -381,12 +405,14 @@ const Rooms = (() => {
       room.notified = data.lastId ?? 0;
       room.once = data.once;
       const note = data.intro ? JSON.parse(decoder.decode(await read(k.key,"letter",data.intro))) : null;
+      if (data.chat) room.peerName = await peerName(room,data.names,note);
+      const alias = secret && data.chat && !data.names && data.once ? await seal(k.key,"peer-name",room.peerName) : null;
       if (!once && !gate.open) return;
       $("#secret").value = "";
       if (gate.open) gate.close();
       stopConfetti();
       if (secret && data.resumeUntil) {
-        room.saved = {id:room.id,type:context.type,user:account.id,nickname:account.nickname,secret,until:data.resumeUntil};
+        room.saved = {id:room.id,type:context.type,user:account.id,nickname:account.nickname,secret,alias,until:data.resumeUntil};
         saveTab(room.saved);
       }
       active = room;
@@ -485,7 +511,8 @@ const Rooms = (() => {
     }
     main.hidden = true;
     thread.hidden = false;
-    $("#thread-title").textContent = "Just us two";
+    $("#thread-title").textContent = active.peerName;
+    $("#thread-title").title = active.peerName;
     connection.textContent = active.side === "owner" ? "Your sender link" : "Your invitation";
     const room = active;
     room.updates = watchChat({
@@ -781,10 +808,10 @@ const Rooms = (() => {
       bubble.append(load);
     }
     const time = document.createElement("small");
-    time.textContent = (post.duration ? "Anonymous" : mine ? "You" : "Them") + " · " +
+    time.textContent = (post.duration ? "Anonymous" : mine ? "You" : room.peerName) + " · " +
       new Date(post.at).toLocaleTimeString([], {hour:"numeric",minute:"2-digit"});
     bubble.append(time);
-    replies.decorate(bubble,post,mine,text,time);
+    replies.decorate(bubble,post,mine,text,time,room.peerName);
     stream.append(bubble);
   }
 
@@ -1064,6 +1091,8 @@ const Rooms = (() => {
   function dispose() {
     active?.updates?.stop();
     replies.clear();
+    $("#thread-title").textContent = "Just us two";
+    $("#thread-title").removeAttribute("title");
     sound.stop();
     jump.hidden = true;
     storagePanel.close();

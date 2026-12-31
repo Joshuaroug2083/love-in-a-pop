@@ -16,7 +16,7 @@ def clicked(p,key):
 def privacy(req):
     if '/api/' not in req.url:return
     payload=req.post_data_buffer or b''
-    if any(t.encode() in payload or t in req.url for t in (password,phrase,prefix,expected,"First test note","second reply","full.webm","clip.webm")):
+    if any(t.encode() in payload or t in req.url for t in (password,phrase,prefix,expected,"Amara","Jamie","First test note","second reply","full.webm","clip.webm")):
         exposures.append('plain payload')
 def trace(p):
     p.add_init_script("""window.alertsPlayed=0;
@@ -176,7 +176,8 @@ def video_tests(a,g,folder):
     print('Timed video played and disappeared on both sides',flush=True)
 
 def live_tests(a,g):
-    for p in (a,g):
+    for p,peer in ((a,"Amara"),(g,"Jamie")):
+        expect(p.locator('#thread-title')).to_have_text(peer)
         expect(p.locator('#connection')).to_have_text('Online',timeout=12000)
     for p,other in ((g,a),(a,g)):
         saved=p.evaluate("sessionStorage.getItem('love-in-a-pop.room.v1')")
@@ -191,6 +192,7 @@ def live_tests(a,g):
         clicked(p,'#unlock button')
         expect(p.locator('#connection')).to_have_text('Online',timeout=12000)
         expect(other.locator('#connection')).to_have_text('Online',timeout=12000)
+        expect(p.locator('#thread-title')).to_have_text("Amara" if p == a else "Jamie")
         snap(p,"online")
         assert p.evaluate("alertsPlayed===0")
     post(a,'Live delivery')
@@ -198,7 +200,9 @@ def live_tests(a,g):
     g.wait_for_function("alertsPlayed===1",timeout=2500)
     assert a.evaluate('alertsPlayed===0')
     first=g.locator('.bubble',has_text='Live delivery').last
+    expect(first.locator('footer small')).to_contain_text('Jamie')
     first.locator('.reply').click()
+    expect(g.locator('#reply-text strong')).to_have_text('Replying to Jamie')
     expect(g.locator('#reply-text')).to_contain_text('Live delivery')
     clicked(g,'#cancel-reply')
     expect(g.locator('#reply-preview')).to_be_hidden()
@@ -212,6 +216,8 @@ def live_tests(a,g):
     reply=a.locator('.bubble',has_text="Back online").last
     expect(reply.locator('.quote')).to_contain_text('Live delivery',timeout=2500)
     a.wait_for_function("alertsPlayed===1",timeout=2500)
+    expect(reply.locator('footer small')).to_contain_text("Amara")
+    expect(reply.locator('.quote strong')).to_have_text('You')
     reply.locator('.quote').click()
     expect(a.locator('.referenced p')).to_have_text('Live delivery')
     snap(a,"quoted")
@@ -233,6 +239,7 @@ def storage_tests(a,g):
         expect(p.locator('#space-files input')).to_have_count(3,timeout=15000)
         expect(p.locator('#review-remove')).to_be_disabled()
         expect(p.locator('#space-files label').first).to_contain_text('Video')
+        expect(p.locator('#space-files')).to_contain_text('Amara' if p == a else 'Jamie')
     g.locator('#space-files label').first.click()
     for width,height in [(320,568),(768,1024),(1440,960),(430,840)]:
         g.set_viewport_size({"width":width,"height":height})
@@ -338,6 +345,7 @@ with sync_playwright() as engine:
         a.select_option('#lifetime','5')
         post(a,'Open me only once')
         waitFor(g,'.bubble:not(.sent) button:not(.reply):not(.quote)')
+        expect(g.locator('.bubble:not(.sent) small').last).to_contain_text("Anonymous")
         snap(g,'chat-screen')
         assert 'Open me only once' not in g.locator('body').text_content()
         clicked(g,'.bubble:not(.sent) button:not(.reply):not(.quote)')
@@ -416,6 +424,8 @@ with sync_playwright() as engine:
         clicked(g,'#unlock button')
         waitFor(g,'#thread')
         waitFor(g,'.bubble p')
+        expect(g.locator('#thread-title')).to_have_text("Jamie")
+        expect(g.locator('.bubble .quote').last.locator('strong')).to_have_text("Jamie")
         assert expected not in g.locator("body").text_content()
         print('Sign in and resume, no recovery of one-time greeting',flush=True)
         final,other=(a,g) if 'sender' in sys.argv else (g,a)

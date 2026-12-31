@@ -47,7 +47,7 @@ function createStoragePanel({current,request,onRemoved,onEnded}) {
       check.value = file.id;
       check.dataset.bytes = file.bytes;
       const title = document.createElement("span");
-      const who = file.author === null ? "View once" : file.author === session.room.side ? "You" : "Them";
+      const who = file.author === null ? "View once" : file.author === session.room.side ? "You" : session.room.peerName;
       title.textContent = names[file.kind] + " · " + who;
       const when = document.createElement("small");
       when.textContent = date.format(file.at);
