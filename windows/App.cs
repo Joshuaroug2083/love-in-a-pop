@@ -12,7 +12,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Love in a Pop")]
 [assembly: AssemblyProduct("Love in a Pop")]
-[assembly: AssemblyVersion("1.0.3.0")]
+[assembly: AssemblyVersion("1.0.4.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace LoveInAPop
@@ -265,7 +265,21 @@ namespace LoveInAPop
                     e.Handled = true;
                     if (e.IsUserInitiated) OpenExternal(e.Uri);
                 };
-                web.DownloadStarting += (s,e) => { e.Cancel = true; };
+                web.DownloadStarting += (s,e) => {
+                    e.Cancel = true;
+                    var download = e.DownloadOperation;
+                    if (view != control || !Trusted(web.Source) || download.MimeType != "image/webp" ||
+                        !download.Uri.StartsWith("blob:" + Origin + "/", StringComparison.Ordinal) ||
+                        !String.Equals(Path.GetExtension(e.ResultFilePath),".webp",StringComparison.OrdinalIgnoreCase)) return;
+                    using (var dialog = new SaveFileDialog { FileName = "Love-in-a-Pop.webp", Filter = "WebP sticker|*.webp" })
+                    {
+                        if (dialog.ShowDialog(this) != DialogResult.OK ||
+                            !String.Equals(Path.GetExtension(dialog.FileName),".webp",StringComparison.OrdinalIgnoreCase)) return;
+                        e.ResultFilePath = dialog.FileName;
+                        e.Handled = true;
+                        e.Cancel = false;
+                    }
+                };
                 web.PermissionRequested += (s,e) => {
                     if (view != control || !Trusted(web.Source) || !Trusted(e.Uri) ||
                         e.PermissionKind != CoreWebView2PermissionKind.Microphone)

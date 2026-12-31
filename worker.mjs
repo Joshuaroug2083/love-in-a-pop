@@ -1,4 +1,5 @@
 import { notifyDevices } from "./push.mjs";
+import { emailReady, emailAction } from "./email.mjs";
 import { DurableObject } from "cloudflare:workers";
 
 const lifetime = 30 * 86400000;
@@ -21,7 +22,7 @@ const fail = status => reply({error: status}, status);
 const mediaFull = bytes => reply({error:507,mediaLeft:mediaLeft(bytes)},507);
 
 export default {
-  async fetch(req, env) {
+  async fetch(req, env, context) {
     const url = new URL(req.url);
     if (req.headers.get("Origin") !== url.origin) return fail(403);
     const ip = req.headers.get("CF-Connecting-IP") || "local";
@@ -35,6 +36,15 @@ export default {
       return space.get(id).fetch(req);
     }
     if (req.method !== "POST") return fail(403);
+    if (url.pathname==="/api/email-ready") return reply({available:emailReady(env)});
+    if (url.pathname==="/api/email") {
+      if (req.method!=="POST" || req.headers.get("Content-Type")!=="application/json" ||
+          !(Number(req.headers.get("Content-Length"))>0 && Number(req.headers.get("Content-Length"))<=2048)) return fail(400);
+      if (!(await env.NEW_ROOMS.limit({key:"email/"+ip})).success) return fail(429);
+      const user=req.headers.get("X-User"), login=req.headers.get("X-Login");
+      if (!validKey(user)) return fail(400);
+      return emailAction(req,env,user,env.PROFILES.getByName(user),validKey(login)?await verifier(login):null,context);
+    }
     const route = /^\/api\/(login|register|save-recovery|recover|reset-password|list|inbox|push-device|remove-profile|create|[0-9a-f]{64}\/(?:open|key|shelf-name|chat-labels|change-code|ack|sync|watch|forget|send|edit|delete|media|view|end|storage|remove-media|video-start|video-put|video-get|video-cancel))$/.exec(url.pathname);
     if (!route) return fail(404);
     const [room, action] = route[1].split("/");
@@ -820,7 +830,7 @@ export class Profile extends DurableObject {
 
   setRecovery(login,proof,wrapped) {
     if (!this.db.exec("SELECT 1 FROM login WHERE digest=?",login).toArray().length) return false;
-    this.db.exec("CREATE TABLE IF NOT EXISTS recovery (id INTEGER PRIMARY KEY, proof TEXT, backup TEXT, passwordBox TEXT, changed INTEGER, revoked TEXT)");
+    this.ensureRecovery();
     this.db.exec("INSERT INTO recovery(id,proof,backup) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET proof=excluded.proof,backup=excluded.backup",proof,wrapped);
     return true;
   }
@@ -830,12 +840,70 @@ export class Profile extends DurableObject {
     return record?.proof === proof ? record.backup : null;
   }
 
-  resetPassword(proof,next,wrapped) {
+  ensureRecovery() {
+    this.db.exec("CREATE TABLE IF NOT EXISTS recovery (id INTEGER PRIMARY KEY, proof TEXT, backup TEXT, passwordBox TEXT, changed INTEGER, revoked TEXT)");
+    this.db.exec("INSERT OR IGNORE INTO recovery(id) VALUES(1)");
+  }
+  emailProfile(digest) {
+    if (!this.db.exec("SELECT 1 FROM sqlite_master WHERE name='login'").toArray().length) return false;
+    return !digest || !!this.db.exec("SELECT 1 FROM login WHERE digest=?",digest).toArray().length;
+  }
+  emailInfo() {
+    if (!this.db.exec("SELECT 1 FROM sqlite_master WHERE name='email_recovery'").toArray().length) return null;
+    return this.db.exec("SELECT * FROM email_recovery WHERE id=1").toArray()[0];
+  }
+  linkedEmail(digest) { return !!(digest && this.emailProfile(digest) && this.emailInfo()?.address); }
+  unlinkEmail(digest) {
+    if (!digest || !this.emailProfile(digest)) return false;
+    if (this.emailInfo()) this.db.exec("DELETE FROM email_recovery");
+    return true;
+  }
+  issueEmail(digest,address,mode,proof) {
+    const now=Date.now(), info=this.emailInfo();
+    if (!this.emailProfile(digest) || (mode==="link"?!digest:info?.address!==address) || info?.sent>now-60000) return false;
+    this.db.exec("CREATE TABLE IF NOT EXISTS email_recovery(id INTEGER PRIMARY KEY,address TEXT,salt TEXT,backup TEXT,pending TEXT,mode TEXT,code TEXT,expires INTEGER,attempts INTEGER,sent INTEGER,token TEXT,pendingSalt TEXT)");
+    this.db.exec("INSERT OR IGNORE INTO email_recovery(id) VALUES(1)");
+    this.db.exec("UPDATE email_recovery SET pending=?,mode=?,code=?,expires=?,attempts=5,sent=?,token=NULL,pendingSalt=? WHERE id=1",
+      address,mode,proof,now+600000,now,mode==="link"?crypto.randomUUID():info.salt);
+    return true;
+  }
+  cancelEmail(proof) {
+    if (this.emailInfo()) this.db.exec("UPDATE email_recovery SET code=NULL,sent=NULL WHERE code=?",proof);
+  }
+  checkEmail(digest,address,mode,proof,token) {
+    const info=this.emailInfo();
+    if (!info?.code || info.expires<=Date.now() || info.attempts<=0 || mode!==info.mode || address!==info.pending ||
+        (mode==="link" && !(digest && this.emailProfile(digest)))) return null;
+    if (info.code!==proof) {
+      this.db.exec("UPDATE email_recovery SET attempts=attempts-1 WHERE id=1");
+      return null;
+    }
+    this.db.exec("UPDATE email_recovery SET code=NULL,token=?,expires=? WHERE id=1",token,Date.now()+120000);
+    return {salt:info.pendingSalt,wrapped:mode==="reset"?info.backup:null};
+  }
+  finishEmail(digest,address,mode,token,wrapped,next) {
+    const info=this.emailInfo();
+    if (!info?.token || info.token!==token || info.mode!==mode || info.pending!==address || info.expires<=Date.now()) return false;
+    if (mode==="link") {
+      if (!digest || !this.emailProfile(digest)) return false;
+      this.db.exec("UPDATE email_recovery SET address=pending,salt=pendingSalt,backup=?,code=NULL,token=NULL,sent=NULL WHERE id=1",wrapped);
+      return true;
+    }
+    if (mode!=="reset" || info.address!==address || !next) return false;
+    return this.resetPassword(null,next,wrapped,token);
+  }
+
+  resetPassword(proof,next,wrapped,emailToken=null) {
     // Atomically consume the one-use recovery proof and preserve the encrypted
     // bookmarks. Only the client can unwrap their key with the new password.
     const ok = this.ctx.storage.transactionSync(() => {
-      if (!this.recover(proof)) return false;
+      if (emailToken) {
+        const info=this.emailInfo();
+        if (info?.mode!=="reset" || info.token!==emailToken || info.expires<=Date.now()) return false;
+      } else if (!proof || !this.recover(proof)) return false;
       if (this.db.exec("SELECT 1 FROM login WHERE digest=?",next).toArray().length) return false;
+      this.ensureRecovery();
+      if (this.emailInfo()) this.db.exec("UPDATE email_recovery SET token=NULL,code=NULL,sent=NULL WHERE id=1");
       // Keep just the last revoked verifier to distinguish stale signed-in
       // devices from wrong guesses. Do not reveal reset status to guesses.
       this.db.exec("UPDATE recovery SET proof=NULL,backup=NULL,passwordBox=?,changed=?,revoked=(SELECT digest FROM login) WHERE id=1",wrapped,Date.now());

@@ -1,0 +1,25 @@
+#studio .sheet{padding:22px 18px 16px}
+#studio .close{font:26px system-ui}
+#studio h2{margin:3px 0 14px;font-size:clamp(25px,6vw,34px)}
+#studio .tip{text-align:center;line-height:1.3;margin:9px 0;font-size:14px}
+#studio .tip:empty{display:none}
+.studio-bar{display:flex;align-items:center;gap:8px;margin:10px 0}
+#studio :is(.primary,.secondary,select){margin:0;min-height:44px;font:550 16px Fredoka,sans-serif;padding:9px 12px;flex:auto}
+#studio select{background:#ffe6ef;color:#8b1543;border:none;border-radius:14px}
+#studio input[type=range]{min-width:0;padding:0;accent-color:#ce1a55;min-height:32px}
+#clip-range:not([hidden]){display:flex;gap:14px;font-size:14px;margin-bottom:6px}
+#clip-range label{flex:1;min-width:0}
+#sticker-canvas{display:block;width:min(100%,32dvh,300px);margin:auto;border-radius:22px;touch-action:none;cursor:move;background:repeating-conic-gradient(#ffe3ea 0 25%,#fff6f9 0 50%) 50% / 24px 24px}
+#my-stickers{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;max-height:40dvh;overflow:auto;overscroll-behavior:contain}
+#my-stickers button{position:relative;aspect-ratio:1;padding:4px;border:2px solid transparent;border-radius:16px;background:#ffedf3}
+#my-stickers img{display:block;width:100%;aspect-ratio:1}
+#my-stickers button span{position:absolute;right:1px;top:1px;color:#b5184a;background:white;border-radius:100%;font-size:10px;padding:4px}
+#my-stickers button[aria-pressed=true]{background:#ffd4e1;border-color:#d8134c}
+#pack-tools:not([hidden]){display:grid;gap:9px;margin-top:12px}
+#studio button:disabled{opacity:.5}
+#studio .quiet{min-height:38px;color:#9f1747;text-decoration:underline}
+#thread img.custom-sticker,#single img.custom-sticker{display:block;object-fit:contain;width:min(154px,46vw);height:auto;margin:auto}
+#thread #sample img.custom-sticker{width:82px;max-height:86px}
+#thread #expressions-tabs button:not([data-pack]){color:#a7134c;background:#ffdae7}
+#thread #expressions-tabs{scroll-snap-type:x proximity}
+#thread #expressions-tabs button{scroll-snap-align:start}

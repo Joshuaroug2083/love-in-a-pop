@@ -145,6 +145,13 @@ button:disabled{opacity:.62;cursor:default}
 #recovery label{display:block;margin-top:12px}
 #recovery .primary,#recovery .secondary{margin-top:14px;width:100%}
 #recovery-output{font:600 16px/1.55 monospace;resize:none}
+#recovery .modes{display:flex;gap:6px;margin:6px 0 16px}
+#recovery .modes button{flex:1;padding:8px 4px;min-height:40px;border-radius:20px;color:#ab194b;background:#ffe3ed;font-size:16px}
+#recovery .modes button[aria-pressed=true]{background:#c81751;color:#fff}
+#email-code{letter-spacing:.36em;text-align:center;font-weight:600}
+#remove-email{display:block;text-decoration:underline;color:#ad1547;margin:12px auto 0;min-height:36px}
+#recovery .intro{line-height:1.32}
+#recovery-status{overflow-wrap:anywhere}
 #library-dialog .options{gap:3px 10px}
 #library-dialog .options button,#library-dialog .options .app-updates{font-size:14px}
 .vanish-line{display:flex;align-items:center;justify-content:flex-end;gap:9px;margin-bottom:6px;font-size:14px;padding-right:3px}

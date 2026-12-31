@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-windows-version="1.0.3">
+<html lang="en" data-windows-version="1.0.4">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -18,17 +18,20 @@
   <link rel="icon" href="heart.svg" type="image/svg+xml">
   <link rel="stylesheet" href="love.css?v=7">
   <script defer src="love.js?v=7"></script>
-  <link rel="stylesheet" href="thread.css?v=27">
+  <link rel="stylesheet" href="thread.css?v=28">
+  <link rel="stylesheet" href="studio.css?v=1">
   <script defer src="voice.js?v=2"></script>
-  <script defer src="expressions.js?v=4"></script>
+  <script defer src="expressions.js?v=5"></script>
+  <script defer src="sticker-codec.js?v=1"></script>
+  <script defer src="studio.js?v=1"></script>
   <script defer src="writing.js?v=2"></script>
-  <script defer src="guide.js?v=22"></script>
+  <script defer src="guide.js?v=23"></script>
   <script defer src="storage.js?v=11"></script>
   <script defer src="realtime.js?v=16"></script>
   <script defer src="replies.js?v=15"></script>
   <script defer src="receipts.js?v=13"></script>
   <script defer src="browser-login.js?v=1"></script>
-  <script defer src="private.js?v=27"></script>
+  <script defer src="private.js?v=28"></script>
   <script defer src="notes.js?v=14"></script>
 </head>
 <body>
@@ -364,7 +367,7 @@
       <div id="confirm-password" hidden>
         <label for="again">Repeat password</label>
         <input id="again" type="password" maxlength="128" autocomplete="new-password">
-        <p class="tip">Use at least 10 characters. Keep this password private. There’s no email reset.</p>
+        <p class="tip" id="signup-help">Use at least 10 characters. Set up recovery in My chats after signing in.</p>
       </div>
       <label class="check" id="remember-option" hidden><input type="checkbox" id="remember" checked>Remember my sign-in on this phone</label>
       <p class="tip phone-note">Allow notifications for private message alerts when the app is closed. Sign out to stop alerts on this phone.</p>
@@ -379,6 +382,32 @@
   <div class="sheet">
     <button class="close" type="button" aria-label="Close">×</button>
     <h2 id="recovery-title">Recovery key</h2>
+    <div class="modes" id="recovery-tabs" hidden>
+      <button type="button" id="use-email">Email</button>
+      <button type="button" id="use-key">Recovery key</button>
+    </div>
+    <form id="email-form" hidden>
+      <p id="email-description" class="intro"></p>
+      <div id="email-username">
+        <label for="email-name">Username</label>
+        <input id="email-name" maxlength="24" autocapitalize="none" autocomplete="username">
+      </div>
+      <label for="email-address">Recovery email</label>
+      <input id="email-address" type="email" autocomplete="email" autocapitalize="none" maxlength="254" placeholder="you@example.com" required>
+      <div id="email-step" hidden>
+        <label for="email-code">Six-digit code</label>
+        <input id="email-code" type="text" autocomplete="one-time-code" inputmode="numeric" maxlength="6" pattern="[0-9]{6}">
+        <div id="email-new-password">
+          <label for="email-password">New password</label>
+          <input type="password" id="email-password" minlength="10" maxlength="128" autocomplete="new-password">
+          <label for="email-repeat">Repeat new password</label>
+          <input type="password" id="email-repeat" minlength="10" maxlength="128" autocomplete="new-password">
+        </div>
+      </div>
+      <button class="primary" type="submit" id="send-email-code">Send code</button>
+      <button class="secondary" type="button" id="restart-email" hidden>Change email or resend</button>
+      <button type="button" class="quiet" id="remove-email" hidden>Remove recovery email</button>
+    </form>
     <div id="key-setup">
       <p class="intro">Keep this key somewhere private so you can reset your password. Anyone with your username and key can change it.</p>
       <p class="tip">Creating a key replaces your previous one. Save it in a password manager. You’ll still need your shared chat codes.</p>
@@ -493,6 +522,48 @@
     </div>
   </div>
 </dialog>
+<dialog id="studio" aria-labelledby="studio-title">
+  <div class="sheet">
+    <button type="button" class="close" aria-label="Close sticker maker">×</button>
+    <h2 id="studio-title">My stickers</h2>
+    <div id="studio-home">
+      <div class="studio-bar">
+        <button type="button" id="new-sticker" class="primary">＋ Make sticker</button>
+        <button type="button" id="manage-stickers" class="secondary">Manage</button>
+      </div>
+      <input id="sticker-file" type="file" accept="image/*,video/*" hidden>
+      <p id="studio-tip" class="tip"></p>
+      <div id="my-stickers"></div>
+      <div id="pack-tools" hidden>
+        <input id="pack-name" maxlength="48" aria-label="Pack name" value="Love in a Pop">
+        <button type="button" class="primary" id="wa-pack">Add to WhatsApp</button>
+        <button type="button" class="secondary" id="webp-save">Download WebP</button>
+        <button type="button" class="quiet" id="delete-sticker">Remove selected</button>
+      </div>
+    </div>
+    <div id="studio-edit" hidden>
+      <canvas id="sticker-canvas" width="512" height="512" aria-label="Sticker preview. Drag the image to move it."></canvas>
+      <p class="tip">Drag to move. Use the slider to zoom.</p>
+      <div class="studio-bar">
+        <select id="cutout" aria-label="Sticker shape">
+          <option value="round">Rounded</option><option value="circle">Circle</option>
+          <option value="heart">Heart</option><option value="fit">Original</option>
+        </select>
+        <input aria-label="Zoom" id="zoom-sticker" type="range" min="1" max="3" step=".01" value="1">
+      </div>
+      <div id="clip-range" hidden>
+        <label>Start <output id="clip-time"></output><input id="clip-start" type="range" min="0" step="0.05" value="0"></label>
+        <label>Length <output id="clip-length"></output><input id="clip-duration" type="range" min=".1" step="0.1"></label>
+      </div>
+      <input id="sticker-text" placeholder="Add a few words…" aria-label="Sticker text" maxlength="32" dir="auto">
+      <div class="studio-bar">
+        <button type="button" class="secondary" id="cancel-sticker">Cancel</button>
+        <button type="button" class="primary" id="save-sticker">Save sticker</button>
+      </div>
+    </div>
+    <p id="studio-status" class="tip" role="status"></p>
+  </div>
+</dialog>
 <dialog id="post-actions" aria-labelledby="post-heading">
   <div class="sheet">
     <button type="button" class="close" aria-label="Close message options">×</button>
@@ -500,6 +571,7 @@
     <div id="post-menu">
       <button type="button" class="secondary" id="post-reply">Reply</button>
       <button type="button" class="secondary" id="post-copy">Copy</button>
+      <button type="button" class="secondary" id="post-save-sticker" hidden>Save sticker</button>
       <button type="button" class="secondary" id="post-edit">Edit</button>
       <button type="button" class="secondary" id="post-hide">Delete for me</button>
       <button type="button" class="secondary" id="post-remove">Delete for everyone</button>

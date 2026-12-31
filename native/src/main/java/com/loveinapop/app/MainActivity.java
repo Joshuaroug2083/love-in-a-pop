@@ -109,7 +109,18 @@ public final class MainActivity extends Activity {
                 (view, message, source, mainFrame, reply) -> {
                     if (!mainFrame || view != web || !trusted(source)) return;
                     String data = message.getData();
+                    if (data == null || data.length() > 680000) return;
                     io.execute(() -> {
+                        try {
+                            org.json.JSONObject in = new org.json.JSONObject(data);
+                            String action = in.optString("op");
+                            if (action.equals("pack-item") || action.equals("pack-open")) {
+                                StickerProvider.handle(this,in,answer -> {
+                                    if (web == view && trusted(Uri.parse(String.valueOf(view.getUrl())))) reply.postMessage(answer);
+                                });
+                                return;
+                            }
+                        } catch (Exception ignored) { return; }
                         org.json.JSONObject previous = null;
                         try {
                             if ("clear".equals(new org.json.JSONObject(data).optString("op"))) previous = vault.account();

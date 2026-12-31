@@ -38,7 +38,7 @@ const Guide = (() => {
     ["Return or end", "Come back later", [
       "In My chats, tap a name and enter that person’s shared code once. You can switch back to any chat you’ve unlocked while the app is open.",
       "Tap the padlock in a chat or Lock all in My chats before you leave. Closing the app or refreshing the page also locks every chat.",
-      "In My chats, tap Recovery key and save a key privately. If you forget your password, tap Forgot password and use the key once. Keep it to yourself.",
+      "In My chats, set up password recovery. If Email is available, verify your address. You can also save a private recovery key. Tap Forgot password if you need to get back in.",
       "Tap the back arrow to see all your chats. Search for a name, or tap Unread to see who sent you a message.",
       "Want to talk to someone else? Tap New chat. Use the same account and send a fresh link. Share the new code separately. Got a link? Tap Join with a link and paste it.",
       "Waiting to join means they haven’t unlocked your invite yet. You can already send messages. Joined means they got in.",
@@ -53,7 +53,7 @@ const Guide = (() => {
       "Online means the other person has this chat on screen. You can see when they type or record a voice note.",
       "One tick means sent. Two ticks mean delivered. Two pink ticks mean read. A view-once message disappears when opened.",
       "Swipe right or tap the curved arrow to reply. Tap the three dots to copy a message or caption. You can also edit or delete your own messages. Tap an underlined link to open it.",
-      "Tap the smiley face for emojis and stickers. Pick as many emojis as you like, then tap the pink send arrow. In Chat settings you can turn spelling help on or off.",
+      "Tap the smiley face for emojis and stickers. Pick emojis and tap the pink send arrow. Tap My stickers to make one from a photo or a video. Tap GIFs for moving pictures.",
       "Tap the three dots at the top, then Chat settings. Choose a message notification sound and tap Preview to hear it. Pick Silent for quiet messages.",
       "You’ll hear soft taps when they type. You can preview a different typing sound or turn it off in the same place.",
       "On your own device, keep Remember my sign-in checked to come back with just your shared code. Sign out on a shared device."

@@ -14,7 +14,7 @@ Choose **Copy link**, paste into a private conversation and send. Communicate th
 
 ## Windows
 
-[Download Love in a Pop for Windows](https://joshuaroug2083.github.io/love-in-a-pop/downloads/Love-in-a-Pop.msi?v=1.0.3) · [Open in a browser](https://love-in-a-pop.joshuaredeem.workers.dev/#app)
+[Download Love in a Pop for Windows](https://joshuaroug2083.github.io/love-in-a-pop/downloads/Love-in-a-Pop.msi?v=1.0.4) · [Open in a browser](https://love-in-a-pop.joshuaredeem.workers.dev/#app)
 
 Open the MSI on Windows 10 or 11 x64 with .NET Framework 4.8 and WebView2 Runtime. It installs for the current user and adds desktop and Start menu shortcuts. The MSI is unsigned. Open the pink heart, choose **My chats** and sign in with your Android username and password. Use the same shared code. For a new chat, choose **Paste an invitation** and press Ctrl+V. In a chat, Enter sends and Shift+Enter adds a line.
 
@@ -62,7 +62,9 @@ Sign in through **My chats** to return. The creator can copy the invite again un
 
 On private devices, keep **Remember my sign-in** checked. The browser stores the login proof and bookmark key encrypted in IndexedDB with a non-exportable browser key. Anyone using the same browser profile can open your chat list or create a recovery key. Uncheck the option on a shared device. Without it, refreshing a tab may still retain a limited, revocable sign-in for that one chat for up to 24 hours. All chats still require their code after a reload. **Sign out** removes remembered access.
 
-In **My chats → Recovery key**, create a private, one-use recovery key and save it in a password manager. If you forget your password, enter your username, recovery key and new password in **Forgot password?**. Sign in again and create a fresh recovery key. An existing signed-in device can create a key. Without a password, a saved key or a signed-in device, the account cannot be recovered.
+Where email is enabled, choose **My chats → Password recovery → Email**. Verify your address with a six-digit code while signed in. **Forgot password?** accepts your username and previously verified email. Enter the fresh code and choose a new password. Each code expires after ten minutes or five wrong attempts. A reset signs out existing devices. You still need each chat’s shared code.
+
+You can also create a one-use **Recovery key** in My chats. Save it in a password manager. Use it in **Forgot password?** and create a replacement after signing in. A device that is still signed in can set up a recovery method. If you forget your password and have no verified email, saved key or signed-in device, the account cannot be recovered.
 
 Recovery uses a random 128-bit secret. The client derives a separate proof and wrapping key. The server stores the proof verifier and an encrypted copy of the original bookmark key. A successful reset consumes the recovery proof, replaces the login verifier and stores the bookmark key encrypted under the new password. No shared code changes. Previous login credentials and earlier browser grants no longer authorize requests.
 
@@ -84,7 +86,17 @@ Tap the picture icon for a photo or a video up to **30 MB** (30,000,000 bytes). 
 
 Tap the microphone to start a voice note of up to 60 seconds. Pause and resume, stop to preview, discard with the trash can, or send directly. Holding the microphone lets you release to send, slide left to cancel or slide up for hands-free recording. The waveform is measured on the recording device, encrypted and loaded with the message. Playback supports seeking and 1×, 1.5× and 2× speed.
 
-Tap the smiley face, pick one or more emojis, then tap the pink send arrow. Tap the message box to keep typing. The same panel has five sticker packs, including **Kisses**. English spelling suggestions use a local dictionary, and automatic corrections offer Undo. Change these options in **Chat settings**. Artwork, typing effects and dictionary attribution are in [credits](vendor/credits.txt).
+Tap the smiley face, pick emojis and tap the pink send arrow. English spelling suggestions use a local dictionary and corrections offer Undo. Change them in **Chat settings**. Artwork, typing effects and dictionary attribution are in [credits](vendor/credits.txt).
+
+Choose **My stickers → Make sticker** to turn a photo, GIF or video into a sticker. Drag, zoom, choose a shape, add a few words and save. Pick up to three seconds of a video for a silent loop. **GIFs** also has six animated reactions. The photo button preserves GIF files up to 1.28 MB and opens the maker for larger ones. Save a custom sticker from a regular message using its three dots. View-once content cannot be saved through this menu.
+
+My stickers are encrypted on this device for the signed-in account. Clearing site data or uninstalling can remove them. In **Manage**, web and Windows users can download a selected sticker as WebP. Android 1.2.6 or newer can publish a pack of 3–30 still stickers or 3–30 animated stickers to WhatsApp. The Android provider exposes only exported packs to WhatsApp. Exported copies can persist after sign-out, locking or removal from My stickers.
+
+### Email delivery configuration
+
+Email is off until the Worker has all three secrets. Use a dedicated verified Brevo sender for `RECOVERY_FROM` and a restricted transactional key for `BREVO_KEY`. Both From and Reply-To use the dedicated address. Confirm phone verification, sending authorization and the public return address in Brevo before enabling delivery. Use `wrangler secret put` to configure each secret. Keep `RECOVERY_SECRET` private and stable. Generate this independent value from at least 32 random bytes encoded as base64url. Losing or changing it prevents email recovery until members relink. Never put these values in Git or browser code.
+
+The Worker stores a keyed address digest and an encrypted backup of the account bookmark key. Email recovery trusts the server to release the wrapping key only after verification. The server never receives the shared chat codes. Brevo processes the recipient address and verification code. Run `node --test tests/mail_clock.mjs` on Node 22+ for expiry and attempt limits. For a simulated inbox, run `py tests/mail_recovery.py --prepare`, then `wrangler dev --local --config .wrangler/mail-test.json --port 8798` and `py tests/mail_recovery.py`. Use the regular local Worker on port 8799 for `py tests/studio.py`.
 
 The typing sound starts on **Soft taps**. Open **Chat settings**, choose a sound and tap **Preview** to listen. Six additional CC0 effects from Kenney are bundled with the app. The selection saves on this device. Windows 1.0.1 and newer keep this setting, the mute switches and spelling preferences when the private window closes.
 

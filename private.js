@@ -486,11 +486,146 @@ const Rooms = (() => {
 
   const recovery = $("#recovery"), recoveryStatus = $("#recovery-status");
   const resetForm = $("#reset-form");
+  const emailForm=$("#email-form"), mailButton=$("#send-email-code"), emailAddress=$("#email-address");
+  let emailEnabled=false, resetting=false, attemptId=0;
+  if (hosted) api("email-ready",{},null,null).then(result=>{
+    if (result.available) {
+      emailEnabled=true;
+      $("#manage-key").textContent="Password recovery";
+      $("#signup-help").textContent="Use at least 10 characters. Add your recovery email in My chats after signing in.";
+    }
+  }).catch(()=>{});
+  function emailStage(check) {
+    $("#email-step").hidden=!check;
+    $("#email-username").hidden=!resetting;
+    $("#email-new-password").hidden=!resetting;
+    $("#email-name").required=resetting;
+    $("#email-name").readOnly=emailAddress.readOnly=check;
+    $("#email-code").required=check;
+    $("#email-repeat").required=$("#email-password").required=check && resetting;
+    $("#restart-email").hidden=!check;
+    $("#remove-email").hidden=true;
+    mailButton.textContent=check?(resetting?"Reset password":"Verify email"):"Send code";
+    if (check) {
+      $("#email-description").textContent=resetting?"If the username and verified address match, your code is on its way. It lasts 10 minutes.":
+        "Check your inbox for a code from Love in a Pop. It lasts 10 minutes.";
+      $("#email-code").focus();
+    }
+  }
+  function chooseRecovery(email) {
+    const turn=++attemptId;
+    emailForm.reset();
+    mailButton.disabled=false;
+    recoveryStatus.textContent="";
+    $("#recovery-tabs").hidden=!emailEnabled;
+    $("#use-email").setAttribute("aria-pressed",String(email));
+    $("#use-key").setAttribute("aria-pressed",String(!email));
+    emailForm.hidden=!email;
+    $("#key-setup").hidden=resetting || email;
+    resetForm.hidden=!resetting || email;
+    $("#recovery-title").textContent=resetting?"Reset password":email?"Recovery email":"Recovery key";
+    if (!email) return;
+    emailStage(false);
+    $("#email-name").value=$("#alias").value;
+    $("#email-description").textContent=resetting?"Use the email address you verified in My chats. Your shared codes will stay the same.":
+      "Use an inbox only you can access. We’ll send a code to verify it. People in your chats can’t see this address.";
+    if (!resetting) api("email",{mode:"link",step:"status"}).then(({linked})=>{
+      if (turn!==attemptId || !linked || !$("#email-step").hidden) return;
+      $("#email-description").textContent="You have a verified email. To replace it, verify a new address below.";
+      $("#remove-email").hidden=false;
+    }).catch(()=>{});
+  }
+  $("#use-email").onclick=()=>chooseRecovery(true);
+  $("#use-key").onclick=()=>chooseRecovery(false);
+  $("#restart-email").onclick=()=>{
+    const name=$("#email-name").value, address=emailAddress.value;
+    chooseRecovery(true);
+    $("#email-name").value=name;
+    emailAddress.value=address;
+    recoveryStatus.textContent="Wait a minute before requesting another code.";
+  };
+  $("#remove-email").onclick=async()=>{
+    if (!account || !window.confirm("Remove email recovery? Keep a recovery key if you might forget your password.")) return;
+    const turn=++attemptId;
+    try {
+      await api("email",{mode:"link",step:"unlink"});
+      if (turn!==attemptId) return;
+      chooseRecovery(true);
+      recoveryStatus.textContent="Recovery email removed.";
+    } catch (err) { recoveryStatus.textContent=err.message; }
+  };
+  function resetComplete(nickname,byEmail) {
+    clearUnlocks();
+    clearTab();
+    recovery.close();
+    switchForm(false);
+    $("#alias").value=nickname;
+    $("#password").value="";
+    $("#login-error").textContent=byEmail?"Password reset. Sign in with your new password.":
+      "Password reset. Sign in, then create a new recovery key in My chats.";
+    $("#password").focus();
+  }
+  emailForm.onsubmit=async e=>{
+    e.preventDefault();
+    const reset=resetting, mode=reset?"reset":"link";
+    const profile=account, turn=++attemptId;
+    const activeForm=()=>turn===attemptId && recovery.open && profile===account;
+    const nickname=(reset?$("#email-name").value:profile?.nickname||"").trim().toLowerCase();
+    const email=emailAddress.value.trim(), code=$("#email-code").value;
+    if (!/^[a-z0-9_.-]{3,24}$/.test(nickname)) {
+      recoveryStatus.textContent="Check your username.";
+      return;
+    }
+    mailButton.disabled=true;
+    recoveryStatus.textContent="One moment…";
+    try {
+      const id=await hash("love-profile-v1/"+nickname);
+      const submit=(step,data={})=>api("email",{mode,step,email,...data},null,reset?{id,login:""}:profile);
+      if ($("#email-step").hidden) {
+        await submit("send");
+        if (activeForm()) {
+          $("#email-name").value=nickname;
+          emailAddress.value=email;
+          recoveryStatus.textContent="";
+          emailStage(true);
+        }
+        return;
+      }
+      const password=$("#email-password").value;
+      if (reset && (password.trim().length<10 || password!==$("#email-repeat").value)) {
+        recoveryStatus.textContent="Use at least 10 characters and enter the same password twice.";
+        return;
+      }
+      const box=await submit("verify",{code});
+      if (!activeForm()) return;
+      const bytes=Uint8Array.from(box.key.match(/../g),part=>parseInt(part,16));
+      const key=await crypto.subtle.importKey("raw",bytes,"AES-GCM",false,["encrypt","decrypt"]);
+      const label="email-backup/"+id;
+      if (reset) {
+        const raw=await read(key,label,box.wrapped);
+        const derived=await keys(id,password);
+        const next=await derived.proof(id);
+        const wrapped=await seal(derived.key,"account/"+id,new Uint8Array(raw));
+        if (!activeForm()) return;
+        await submit("finish",{token:box.token,next,wrapped});
+        if (activeForm()) resetComplete(nickname,true);
+      } else {
+        const wrapped=await seal(key,label,decode(profile.bookmarkKey));
+        if (!activeForm()) return;
+        await submit("finish",{token:box.token,wrapped});
+        if (!activeForm()) return;
+        chooseRecovery(true);
+        recoveryStatus.textContent="Email verified. You can now reset your password by email.";
+      }
+    } catch (err) {
+      if (activeForm()) recoveryStatus.textContent=err.status===401?"Check the code and email. If the code expired or you reused your password, request a new code and choose a different password.":
+        err.status===503?"Email is unavailable. Try again later or use a saved recovery key.":err.message;
+    } finally { if (activeForm()) mailButton.disabled=false; }
+  };
   function showRecovery(reset) {
     resetForm.reset();
-    $("#recovery-title").textContent = reset ? "Reset password" : "Recovery key";
-    $("#key-setup").hidden = reset;
-    resetForm.hidden = !reset;
+    resetting=reset;
+    chooseRecovery(emailEnabled);
     $("#reset-name").value = reset ? $("#alias").value : "";
     $("#new-key").hidden = true;
     $("#make-key").hidden = false;
@@ -501,6 +636,8 @@ const Rooms = (() => {
   $("#forgot-password").onclick = () => showRecovery(true);
   $("#recovery .close").onclick = () => recovery.close();
   recovery.onclose = () => {
+    attemptId++;
+    emailForm.reset();
     resetForm.reset();
     $("#recovery-output").value = "";
     recoveryStatus.textContent = "";
@@ -557,14 +694,7 @@ const Rooms = (() => {
       const wrapped = await seal(derived.key,"account/"+id,new Uint8Array(raw));
       if (!recovery.open) return;
       await api("reset-password",{next,wrapped},null,proof);
-      clearUnlocks();
-      clearTab();
-      recovery.close();
-      switchForm(false);
-      $("#alias").value = nickname;
-      $("#password").value = "";
-      $("#login-error").textContent = "Password reset. Sign in, then create a new recovery key in My chats.";
-      $("#password").focus();
+      resetComplete(nickname,false);
     } catch (err) {
       recoveryStatus.textContent = err.status === 401 ? "Check your username and recovery key. Use a different password and an unused key." : err.message;
     } finally { button.disabled = false; }
@@ -1501,7 +1631,9 @@ const Rooms = (() => {
   const caption = $("#caption");
   let timer, recorder = false, attachment, preparing = false, sending = false;
   const ended = "This chat has ended or expired. Neither link can open it again.";
-  const mimeTypes = ["image/jpeg","audio/webm","audio/mp4","audio/ogg"];
+  const mimeTypes = ["image/jpeg","audio/webm","audio/mp4","audio/ogg","image/webp","image/gif"];
+  const stickerMeta = "\u0000sticker/";
+  const stickerFiles = new WeakMap();
 
   const sound = createMessageSound($("#sound"),choice => {
     if (androidVersion >= 7) device("sound",{choice});
@@ -1593,7 +1725,7 @@ const Rooms = (() => {
   }
 
   function mediaNode(blob) {
-    const image = blob.type === "image/jpeg";
+    const image = blob.type.startsWith("image/");
     const video = blob.type.startsWith("video/");
     const node = document.createElement(image ? "img" : video ? "video" : "audio");
     if (video) {
@@ -1786,7 +1918,7 @@ const Rooms = (() => {
   }
 
   function addCaption(parent,value) {
-    if (!value || typeof value !== "string") return;
+    if (!value || typeof value !== "string" || value.startsWith(stickerMeta)) return;
     const text = document.createElement("p");
     text.dir = "auto";
     text.className = "media-caption";
@@ -1836,8 +1968,9 @@ const Rooms = (() => {
         } else {
           const bytes = new Uint8Array(decrypted);
           const type = mimeTypes[bytes[0]];
-          if (!type || (type === "image/jpeg") !== (data.kind === "image")) throw Error("Unsupported file.");
+          if (!type || type.startsWith("image/") !== (data.kind === "image")) throw Error("Unsupported file.");
           node = mediaNode(new Blob([bytes.subarray(1)],{type}));
+          if (type==="image/webp") node.className="custom-sticker";
           if (data.kind === "voice") node = Voice.player(description,node,voiceError);
         }
         openOnlyOnce(node,data.duration,data.replyTo,data.kind === "image" ? description : undefined);
@@ -1853,13 +1986,23 @@ const Rooms = (() => {
     };
   }
 
+  const studio = createStudio({
+    profile:()=>account, android:!!phone && !desktop, device, encode,
+    wrap:(profile,id,raw)=>sealBytes(profile.key,"sticker/"+id,new Uint8Array(raw)),
+    unwrap:(profile,id,box)=>readBytes(profile.key,"sticker/"+id,box),
+    send(blob,animated) {
+      if (sending || preparing || recorder || attachment || !active) return;
+      preview("image",blob,stickerMeta+(animated?"animated":"still"));
+      controls();
+    }
+  });
   const expressions = createExpressions(input,(sticker,node) => {
     if (sending || preparing || recorder || attachment || !active) return;
     attachment = {kind:"text",sticker};
     sample.replaceChildren(node);
     status.textContent = "Tap the pink arrow to send the sticker.";
     controls();
-  });
+  },studio.open);
   const actions = $("#post-actions"), actionForm = $("#post-form"), actionMenu = $("#post-menu");
   const editText = $("#edit-message"), actionError = $("#action-error");
   let selectedPost;
@@ -1874,6 +2017,7 @@ const Rooms = (() => {
       selectedPost = {room:active,bubble,id:post.id,version:Number(bubble.dataset.edit || 0)};
       $("#post-heading").textContent = "Message";
       $("#post-copy").hidden = !!post.duration || !bubble.querySelector(".post-text p,.media-caption");
+      $("#post-save-sticker").hidden = !!post.duration || !stickerFiles.has(bubble);
       $("#post-edit").hidden = !mine || !!post.duration || post.kind !== "text" || !bubble.querySelector(".post-text p");
       $("#post-remove").hidden = !mine;
       $("#post-reply").hidden = !!post.duration;
@@ -1900,6 +2044,16 @@ const Rooms = (() => {
     const {id} = selectedPost;
     actions.close();
     replies.start(id);
+  };
+  $("#post-save-sticker").onclick = async () => {
+    const selected=selectedPost, sticker=stickerFiles.get(selected?.bubble);
+    if (!sticker || $("#post-save-sticker").hidden) return;
+    try {
+      await studio.keep(sticker.blob,sticker.animated);
+      if (selected!==selectedPost) return;
+      actions.close();
+      status.textContent="Saved to My stickers on this device.";
+    } catch (err) { actionError.textContent=err.message; }
   };
   $("#post-copy").onclick = async () => {
     const selected = selectedPost;
@@ -2012,7 +2166,8 @@ const Rooms = (() => {
     } else {
       const load = document.createElement("button");
       const image = post.kind === "image";
-      const label = image ? "View photo" : "Play video · " + videoSize(post.size);
+      const sticker = image && detail?.startsWith(stickerMeta);
+      const label = sticker ? "View sticker" : image ? "View photo" : "Play video · " + videoSize(post.size);
       load.textContent = label;
       load.onclick = async () => {
         load.disabled = true;
@@ -2023,10 +2178,16 @@ const Rooms = (() => {
           const bytes = new Uint8Array(await read(room.key,post.author + "/" + post.kind,box));
           if (room !== active || !bubble.isConnected) return;
           const type = mimeTypes[bytes[0]];
-          if (!type || image !== (bytes[0] === 0)) throw Error("Unsupported file.");
-          const node = mediaNode(new Blob([bytes.subarray(1)],{type}));
+          if (!type || image !== type.startsWith("image/")) throw Error("Unsupported file.");
+          const blob = new Blob([bytes.subarray(1)],{type});
+          const node = mediaNode(blob);
+          if (sticker && type==="image/webp") {
+            node.className="custom-sticker";
+            node.alt="Sticker";
+            stickerFiles.set(bubble,{blob,animated:detail===stickerMeta+"animated"});
+          }
           load.replaceWith(node);
-          node.onload = () => node.scrollIntoView({block:"nearest"});
+          if (!sticker) node.onload = () => node.scrollIntoView({block:"nearest"});
         } catch (err) {
           if (err.status === 410) return closed(ended);
           load.textContent = label;
@@ -2036,6 +2197,16 @@ const Rooms = (() => {
       };
       bubble.append(load);
       addCaption(bubble,detail);
+      if (sticker) {
+        // Load only the stickers near the viewport, just as they scroll into view.
+        room.stickerObserver ??= new IntersectionObserver(entries=>{
+          for (const item of entries) if (item.isIntersecting && item.target.isConnected) {
+            room.stickerObserver.unobserve(item.target);
+            item.target.click();
+          }
+        },{root:stream,rootMargin:"150px"});
+        room.stickerObserver.observe(load);
+      }
     }
     const time = document.createElement("small");
     const author = document.createElement("span");
@@ -2170,7 +2341,7 @@ const Rooms = (() => {
     send.classList.toggle("has-attachment",!!attachment);
     send.classList.toggle("capturing",recorder);
     sample.hidden = recorder;
-    caption.hidden = !["image","video"].includes(attachment?.kind);
+    caption.hidden = !["image","video"].includes(attachment?.kind) || attachment?.blob?.type==="image/webp";
     caption.readOnly = sending;
     input.disabled = !!recorder || !!attachment || preparing;
     input.readOnly = sending;
@@ -2198,6 +2369,11 @@ const Rooms = (() => {
     attachment = {kind,blob,detail};
     const node = mediaNode(blob);
     sample.replaceChildren(kind === "voice" ? Voice.player(detail,node,voiceError) : node);
+    if (blob.type==="image/webp") {
+      node.className="custom-sticker";
+      status.textContent="Tap the pink arrow to send the sticker.";
+      return;
+    }
     status.textContent = kind === "image" ? "Photo ready. Tap the pink arrow to send." : "Listen before sending.";
   }
 
@@ -2212,6 +2388,12 @@ const Rooms = (() => {
     controls();
     try {
       if (file.type.startsWith("video/")) return await previewVideo(room,file);
+      if (file.type==="image/gif") {
+        if (file.size>1280000) return await studio.begin(file);
+        preview("image",file);
+        status.textContent="GIF ready. Tap the pink arrow to send.";
+        return;
+      }
       if (file.size > 15000000) throw Error("Choose a photo under 15 MB.");
       if (!/^image\/(png|jpeg|webp|gif|avif|heic|heif)$/i.test(file.type))
         throw Error("Choose a photo or a video up to 30 MB.");
@@ -2298,7 +2480,8 @@ const Rooms = (() => {
     controls();
     try {
       const label = room.side + "/" + kind + (duration ? "/" + duration : "");
-      const meta = kind === "voice" ? JSON.stringify(attachment.detail) : !caption.hidden && caption.value.trim();
+      const meta = kind === "voice" ? JSON.stringify(attachment.detail) :
+        attachment?.blob?.type==="image/webp" ? attachment.detail : !caption.hidden && caption.value.trim();
       const detail = meta ? await seal(room.key,label+"/detail",meta) : undefined;
       if (room !== active) return;
       if (kind === "video") {
@@ -2335,6 +2518,8 @@ const Rooms = (() => {
 
   function dispose() {
     toggleMenu(false);
+    active?.stickerObserver?.disconnect();
+    studio.close();
     expressions.close();
     Writing.clear();
     if (actions.open) actions.close();

@@ -27,7 +27,7 @@ function linkMessage(node,text) {
 
 // Stickers are sent as short encrypted text, so an older client can still
 // show the caption. Only these local symbols can be rendered as artwork.
-function createExpressions(input,chooseSticker) {
+function createExpressions(input,chooseSticker,openStudio) {
   const packs = [
     ["Everyday",["😂","That’s funny"],["🥹","Aww"],["🙈","Can’t look"],["👀","Go on…"],["🤗","Big hug"],["🫶","Got you"],["🤭","Oops!"],["😴","Goodnight"],["👏","Love that"],["😎","Too cool"],["🙄","Really?"],["🥳","Yay!"]],
     ["Sweet",["🥰","My fave"],["💌","For you"],["😘","Mwah!"],["💖","Love you"],["🌹","Be mine"],["😍","So pretty"],["💞","Us two"],["🧸","Miss you"],["🫂","Hold me"],["💐","Just because"],["💘","You got me"],["✨","Dreamy"]],
@@ -87,7 +87,7 @@ function createExpressions(input,chooseSticker) {
   }
   function select(index) {
     selected = index;
-    [...tabs.children].forEach((btn,i)=>btn.setAttribute("aria-pressed",String(index===i)));
+    [...tabs.querySelectorAll("[data-pack]")].forEach((btn,i)=>btn.setAttribute("aria-pressed",String(index===i)));
     grid.classList.toggle("emoji-grid",index===0);
     grid.replaceChildren();
     const symbols = index ? choices[index-1] : [...new Set(emoji.join("").match(/\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*/gu))];
@@ -118,6 +118,7 @@ function createExpressions(input,chooseSticker) {
   }
   names.forEach((title,i) => {
     const tab = document.createElement("button");
+    tab.dataset.pack = i;
     tab.type = "button";
     tab.textContent = title;
     tab.onclick = () => {
@@ -126,6 +127,13 @@ function createExpressions(input,chooseSticker) {
     };
     tabs.append(tab);
   });
+  for (const label of ["GIFs","My stickers"]) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = label;
+    button.onclick = () => { close(); openStudio(label==="GIFs"); };
+    tabs.children[0].after(button);
+  }
   function close() {
     picker.hidden = true;
     toggle.setAttribute("aria-expanded","false");
