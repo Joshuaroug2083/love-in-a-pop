@@ -64,7 +64,40 @@ final class AccountVault {
     }
 
     JSONObject account() throws Exception {
-        synchronized (AccountVault.class) { return read(); }
+        synchronized (AccountVault.class) {
+            JSONObject data = read();
+            // Upgrade remembered accounts without asking for their password.
+            if (data.has("login") && !data.has("binding")) {
+                data.put("binding",newBinding());
+                if (!save(data)) throw new IllegalStateException("Could not save device binding");
+            }
+            return data;
+        }
+    }
+
+    private static String newBinding() {
+        return (java.util.UUID.randomUUID().toString()+java.util.UUID.randomUUID()).replace("-","");
+    }
+
+    boolean registered(String binding, String token) throws Exception {
+        synchronized (AccountVault.class) {
+            JSONObject data = read();
+            if (!binding.equals(data.optString("binding"))) return false;
+            if (token == null) { data.remove("pushToken"); data.remove("registeredAt"); }
+            else data.put("pushToken",token).put("registeredAt",System.currentTimeMillis());
+            return save(data);
+        }
+    }
+
+    boolean acceptAlert(String binding, long timestamp) throws Exception {
+        synchronized (AccountVault.class) {
+            JSONObject data = read();
+            if (!data.has("login") || binding == null || !binding.equals(data.optString("binding")) ||
+                    timestamp <= data.optLong("notifiedAt")) return false;
+            data.put("notifiedAt",timestamp);
+            data.remove("inboxRoom");
+            return save(data);
+        }
     }
 
     boolean updateInbox(String id, String latest, long timestamp, int count) throws Exception {
@@ -90,11 +123,15 @@ final class AccountVault {
             boolean ok;
             switch (input.getString("op")) {
                 case "read":
-                    result.put("profile", read());
+                    JSONObject visible = account();
+                    visible.remove("binding");
+                    visible.remove("pushToken");
+                    visible.remove("registeredAt");
+                    result.put("profile", visible);
                     ok = true;
                     break;
                 case "save":
-                    JSONObject clean = new JSONObject()
+                    JSONObject clean = new JSONObject().put("binding",newBinding())
                             .put("nickname", field(input, "nickname", "[a-z0-9_.-]{3,24}"))
                             .put("id", field(input, "id", "[a-f0-9]{64}"))
                             .put("login", field(input, "login", "[a-f0-9]{64}"))

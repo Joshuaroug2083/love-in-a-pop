@@ -95,6 +95,10 @@ public final class MainActivity extends Activity {
                     if (!mainFrame || view != web || !trusted(source)) return;
                     String data = message.getData();
                     io.execute(() -> {
+                        org.json.JSONObject previous = null;
+                        try {
+                            if ("clear".equals(new org.json.JSONObject(data).optString("op"))) previous = vault.account();
+                        } catch (Exception ignored) { }
                         String response = vault.handle(data);
                         String op = "";
                         try {
@@ -104,6 +108,7 @@ public final class MainActivity extends Activity {
                         boolean requestAlerts = "save".equals(op);
                         if ("clear".equals(op)) InboxJob.cancel(this);
                         if (requestAlerts || "last".equals(op)) InboxJob.schedule(this);
+                        if (requestAlerts || "read".equals(op)) PushService.activate(this,vault);
                         if ("last".equals(op)) getSystemService(android.app.NotificationManager.class).cancel(InboxJob.ID);
                         runOnUiThread(() -> {
                             if (web == view && trusted(Uri.parse(String.valueOf(view.getUrl())))) {
@@ -115,6 +120,7 @@ public final class MainActivity extends Activity {
                                 }
                             }
                         });
+                        if (previous != null) PushService.remove(previous);
                     });
                 });
         }
@@ -185,7 +191,11 @@ public final class MainActivity extends Activity {
     }
 
     @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
-        if (code == 12) { askingForAlerts = false; return; }
+        if (code == 12) {
+            askingForAlerts = false;
+            io.execute(() -> PushService.activate(this,vault));
+            return;
+        }
         if (code != AUDIO || microphone == null) return;
         PermissionRequest request = microphone;
         microphone = null;

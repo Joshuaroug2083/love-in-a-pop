@@ -1,3 +1,4 @@
+import { notifyDevices } from "./push.mjs";
 import { DurableObject } from "cloudflare:workers";
 
 const lifetime = 30 * 86400000;
@@ -33,7 +34,7 @@ export default {
       return env.ROOMS.get(id).fetch(req);
     }
     if (req.method !== "POST") return fail(403);
-    const route = /^\/api\/(login|register|list|inbox|remove-profile|create|[0-9a-f]{64}\/(?:open|key|change-code|ack|sync|watch|forget|send|media|view|end|storage|remove-media|video-start|video-put|video-get|video-cancel))$/.exec(url.pathname);
+    const route = /^\/api\/(login|register|list|inbox|push-device|remove-profile|create|[0-9a-f]{64}\/(?:open|key|change-code|ack|sync|watch|forget|send|media|view|end|storage|remove-media|video-start|video-put|video-get|video-cancel))$/.exec(url.pathname);
     if (!route) return fail(404);
     const [room, action] = route[1].split("/");
     const binary = action === "video-put";
@@ -55,6 +56,19 @@ export default {
       const profile = env.PROFILES.getByName(user);
       const status = await profile.authenticate(await verifier(login),room === "register");
       if (status !== 200) return fail(status);
+      if (room === "push-device") {
+        const body = await req.json().catch(() => null);
+        if (body?.status === true) return reply(await profile.deviceStatus());
+        if (!validKey(body?.binding)) return fail(400);
+        if (body.remove === true) {
+          await profile.unlinkDevice(body.binding);
+          return reply({ok:true});
+        }
+        if (typeof body.token !== "string" || !/^[a-zA-Z0-9._~:-]{32,4096}$/.test(body.token)) return fail(400);
+        if (!env.FCM_SENDER) return fail(503);
+        await profile.linkDevice(body.binding,body.token);
+        return reply({ok:true});
+      }
       if (room === "inbox") {
         // Background access is account-only. No code, link, name, message
         // body, decryption key or read capability is involved here.
@@ -548,6 +562,14 @@ export class LetterRoom extends DurableObject {
     this.db.exec("INSERT INTO posts VALUES(?,?,?,?,?,?)",id, side, kind, now, box, duration);
     this.db.exec("UPDATE room SET expires=?, bytes=bytes+?, lastId=?",now + lifetime,box.length,id);
     this.notify(false,side,id);
+    const receiver = side === "owner" ? room.partner : room.creator;
+    const visible = this.ctx.getWebSockets(side === "owner" ? "guest" : "owner")
+      .some(s => s.readyState === 1 && s.deserializeAttachment()?.visible);
+    if (receiver && !visible && this.env.FCM_SENDER) {
+      // Push is best effort. A provider outage must never roll back a post.
+      this.ctx.waitUntil(this.env.PROFILES.getByName(receiver)
+        .alert(this.ctx.id.toString(),now).catch(() => {}));
+    }
     // The original alarm checks the updated expiry before removing anything.
     return reply({id});
   }
@@ -585,6 +607,41 @@ export class Profile extends DurableObject {
         this.db.exec("SELECT 1 FROM shelf LIMIT 1").toArray().length) return false;
     await this.ctx.storage.deleteAll();
     return true;
+  }
+
+  linkDevice(binding,token) {
+    this.db.exec("CREATE TABLE IF NOT EXISTS devices (binding TEXT PRIMARY KEY, token TEXT UNIQUE, touched INTEGER)");
+    this.db.exec("INSERT OR REPLACE INTO devices VALUES(?,?,?)",binding,token,Date.now());
+    this.db.exec("DELETE FROM devices WHERE binding NOT IN (SELECT binding FROM devices ORDER BY touched DESC LIMIT 6)");
+  }
+
+  hasDevices() {
+    return this.db.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='devices'").toArray().length > 0;
+  }
+
+  unlinkDevice(binding) {
+    if (this.hasDevices()) this.db.exec("DELETE FROM devices WHERE binding=?",binding);
+  }
+
+  deviceStatus() {
+    const count = this.hasDevices() ? this.db.exec("SELECT COUNT(*) AS n FROM devices").one().n : 0;
+    return {count,state:this.lastPush || "idle"};
+  }
+
+  async alert(room,at) {
+    if (!this.hasDevices() || !this.db.exec("SELECT 1 FROM shelf WHERE room=?",room).toArray().length) return;
+    const devices = this.db.exec("SELECT binding,token FROM devices").toArray();
+    if (!devices.length) return;
+    this.lastPush = "sending";
+    try {
+      this.lastPush = await notifyDevices(this.env.FCM_SENDER,devices,at,(binding,token) => {
+        if (this.hasDevices()) this.db.exec("DELETE FROM devices WHERE binding=? AND token=?",binding,token);
+      });
+    } catch (error) {
+      this.lastPush = /^FCM authorization \d+$/.test(error.message) ? error.message :
+        ["SyntaxError","DataError","TypeError","InvalidCharacterError","OperationError","TimeoutError"].includes(error.name)
+          ? error.name : "configuration-error";
+    }
   }
 
   page(offset) {

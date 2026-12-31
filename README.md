@@ -18,7 +18,7 @@ Choose **Copy link**, paste into a private conversation and send. Communicate th
 
 Open an invitation, paste one on the first screen, or select **My chats**. Use the same account you used in the browser. On your own phone, choose **Remember my sign-in** to return to your last unlocked chat with just the shared code. Android stores the account login proof, bookmark key and limited inbox information under an Android Keystore key. The app never saves the account password or shared code. **Lock** closes the chat. **Sign out** removes the remembered account and cancels background checks.
 
-Allow notifications for private alerts without message previews. With a remembered sign-in, Android schedules an unread summary check about every 15 minutes on mobile data or Wi-Fi. Data saver, battery limits and force-stopping the app can postpone it. Opening the app requires internet. The APK uses Android System WebView to load the private site. Keep WebView up to date.
+Allow notifications for private alerts without message previews. With a remembered sign-in, Firebase Cloud Messaging delivers high-priority alerts when the receiving chat is away. Each alert carries a random installation binding and timestamp. The device checks for unread messages and confirms delivery separately. Android keeps a 15-minute fallback for missed pushes and devices without Google Play services. Data saver, battery limits and force-stopping the app can postpone it. Opening the app requires internet. The APK uses Android System WebView to load the private site. Keep WebView up to date.
 
 ## Use a chat
 
@@ -50,7 +50,7 @@ Choose **View once** before sending to hide the sender label and start a 5, 10, 
 
 ## How it works
 
-GitHub Pages hosts the regular card. Account, chat and single-use flows use a dedicated Cloudflare Worker origin. The browser uses Web Crypto for AES-GCM encryption and PBKDF2 key derivation. It sends authentication proofs, encrypted bookmarks and encrypted message content to the Worker. The service can observe metadata such as session activity, room membership, message types, time, and size. There is no public contact directory. This project has not undergone an independent security review.
+GitHub Pages hosts the landing page and regular card. Legacy #note and #create links still open the card. Account, chat and single-use flows use a dedicated Cloudflare Worker origin. The browser uses Web Crypto for AES-GCM encryption and PBKDF2 key derivation. It sends authentication proofs, encrypted bookmarks and encrypted message content to the Worker. The service can observe metadata such as session activity, room membership, message types, time, and size. There is no public contact directory. This project has not undergone an independent security review.
 
 Changing a shared code wraps the original room key material with a new locally derived key. The Worker retains the encrypted wrapper, salt and verifier. Existing links and history remain usable with the new code. This cannot revoke content or keys someone already copied. The background endpoint uses account authentication and returns only the ID of each chat with unread posts, the count, the latest ID and time. It can record delivery. Reading a message requires the shared code.
 
@@ -68,4 +68,8 @@ The Fredoka and Pacifico fonts are distributed under the SIL Open Font License. 
 
 ## Building the Android release
 
-Use JDK 21, Gradle 8.13 and Android SDK 36. Set ANDROID_HOME, then run `gradle -p native assembleRelease`. The unsigned APK appears under `native/build/outputs/apk/release`. Align it with zipalign and sign with apksigner using the original release key kept outside the repository. Increment the version code for upgrades. Verify the signature against `.well-known/assetlinks.json`, test the build, and replace `downloads/Love-in-a-Pop.apk` before publishing. Protect the key and its recovery credentials separately. The public certificate alone cannot sign updates.
+Use JDK 21, Gradle 8.13 and Android SDK 36. Set ANDROID_HOME and set LOVE_FIREBASE_CONFIG to the path of the Android google-services.json for the Firebase project love-in-a-pop-2083. Run `gradle -p native assembleRelease`. The unsigned APK appears under `native/build/outputs/apk/release`. Align it with zipalign and sign with apksigner using the original release key kept outside the repository. Increment the version code for upgrades. Verify the signature against `.well-known/assetlinks.json`, test the build, and replace `downloads/Love-in-a-Pop.apk` before publishing. Protect the key and its recovery credentials separately. The public certificate alone cannot sign updates.
+
+## Push notifications
+
+Use the Android app ID com.loveinapop.app. Store the dedicated sender account JSON with `wrangler secret put FCM_SENDER` on the existing Worker. Its only required IAM permission is `cloudmessaging.messages.create`. Keep the private key and all credential files outside Git. No Firebase database, Cloud Functions, Analytics or billing plan is needed. The Worker keeps up to six installations per account. Signed-out phones reject queued alerts, and invalid FCM tokens are removed. Run `node --test tests/push.mjs` to exercise the provider integration with a mock server.

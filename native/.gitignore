@@ -6,3 +6,5 @@ local.properties
 *.keystore
 *.p12
 *.idsig
+google-services.json
+*service-account*.json

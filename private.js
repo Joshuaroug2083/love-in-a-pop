@@ -159,7 +159,7 @@ const Rooms = (() => {
     unlock.querySelector("button").textContent = "Continue";
     gate.showModal();
     gate.addEventListener("cancel", e => { if (!invite) e.preventDefault(); });
-    if (lastRoom) resumeLast();
+    if (lastRoom || (account && location.hash === "#app-alert")) resumeLast();
   }
 
   async function resumeLast() {
@@ -168,6 +168,17 @@ const Rooms = (() => {
     const profile = account;
     try {
       const {chats} = await api("list");
+      if (location.hash === "#app-alert") {
+        // A tap can beat the background job. Resolve the latest unread chat
+        // here so the push payload never needs to identify either person.
+        let latest;
+        for (let offset=0; offset<chats.length; offset+=12) {
+          const page = await api("inbox",{offset},null,profile);
+          for (const item of page.items) if (!latest || latest.at < item.at) latest = item;
+          if (!page.more) break;
+        }
+        if (latest) lastRoom = latest.room;
+      }
       if (account !== profile || invite || library.open || !gate.open) return;
       const chat = chats.find(c => c.room === lastRoom);
       if (chat) {
