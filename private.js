@@ -85,9 +85,10 @@ const Rooms = (() => {
   const library = $("#library-dialog");
   const credentials = $("#credentials");
 
-  // The Android app can remember an account. It accepts a strict allowlist of
+  // The installed apps can remember an account. They accept a strict allowlist of
   // account fields. Chat codes and room credentials never go over this bridge.
   const phone = hosted && window.LoveDevice?.postMessage ? window.LoveDevice : null;
+  const desktop = phone?.platform === "windows";
   const startOnPhone = hosted && ["#app","#app-alert"].includes(location.hash);
   const requests = new Map();
   let sequence = 0;
@@ -96,6 +97,27 @@ const Rooms = (() => {
   let lookup = 0;
   const upgrade = $("#app-upgrade");
   const remindAt = "love-in-a-pop.upgrade-reminder";
+
+  // The hosted page is refreshed on every desktop launch. Native releases
+  // still need the user's confirmation in Windows Installer.
+  function windowsUpdate(manual) {
+    const latest = document.documentElement.dataset.windowsVersion;
+    const available = phone.version && latest.localeCompare(phone.version,"en",{numeric:true}) > 0;
+    if (!manual && !available) return;
+    $("#upgrade-title").textContent = available ? "A Windows update" : "You’re up to date";
+    $("#upgrade-copy").textContent = available
+      ? "Get Love in a Pop " + latest + " for Windows. Right-click the heart by the clock, choose Quit, then run the new installer."
+      : "Love in a Pop for Windows " + (phone.version || latest) + ". Chat features update when you reopen the app.";
+    $("#upgrade-now").hidden = !available;
+    $("#upgrade-now").href = plain + "#windows";
+    $("#upgrade-now").textContent = "Get the Windows update";
+    $("#upgrade-later").textContent = available ? "Later" : "Done";
+    $("#upgrade-now").onclick = $("#upgrade-later").onclick = () => upgrade.close();
+    return new Promise(resolve => {
+      upgrade.onclose = resolve;
+      upgrade.showModal();
+    });
+  }
 
   // APKs through 1.2.0 have no build number on the account bridge. The same
   // link opens the official install page on 1.0/1.1 and the native check on 1.2.
@@ -117,7 +139,16 @@ const Rooms = (() => {
     });
   }
   if (phone) {
-    document.body.classList.add("phone");
+    document.body.classList.add(desktop ? "windows" : "phone");
+    if (desktop) {
+      for (const link of document.querySelectorAll(".app-updates")) {
+        link.href = plain + "#windows";
+        link.onclick = e => { e.preventDefault(); windowsUpdate(true); };
+      }
+      $("#remember-option").lastChild.textContent = "Remember my sign-in on this PC";
+      $(".phone-note").textContent = "On your own PC, remember your sign-in for private alerts. Closing the window locks your chats. Right-click the heart by the clock to quit.";
+      if (phone.guideSeen) Guide.mark();
+    }
     $("#remember-option").hidden = false;
     phone.onmessage = event => {
       const response = JSON.parse(event.data);
@@ -153,7 +184,8 @@ const Rooms = (() => {
       if (nativeUpdates) localStorage.setItem(key,"1");
       else nativeUpdates = localStorage.getItem(key) === "1";
     } catch {}
-    if (!nativeUpdates) await offerUpgrade();
+    if (desktop) await windowsUpdate(false);
+    else if (!nativeUpdates) await offerUpgrade();
     if (!profile?.id) return;
     try {
       const {id,nickname,login,bookmarkKey,last} = profile;
@@ -173,7 +205,8 @@ const Rooms = (() => {
     remembered = false;
     lastRoom = null;
     if (phone && !(await device("clear")).ok) {
-      window.alert("Couldn’t confirm sign-out. Clear the app’s storage in Android Settings before sharing this phone.");
+      window.alert(desktop ? "Couldn’t confirm sign-out. Try again before sharing this PC." :
+        "Couldn’t confirm sign-out. Clear the app’s storage in Android Settings before sharing this phone.");
     }
   }
 
@@ -193,6 +226,7 @@ const Rooms = (() => {
     $("#choose-chat").hidden = false;
     unlock.querySelector("button").textContent = "Continue";
     gate.showModal();
+    if (desktop) $("#secret").focus();
     gate.addEventListener("cancel", e => { if (!invite) e.preventDefault(); });
     if (account) resumeLast();
   }
@@ -335,7 +369,7 @@ const Rooms = (() => {
         if ($("#remember").checked) {
           const bookmarkKey = encode(new Uint8Array(derived.material,0,32));
           remembered = !!(await device("save",{id,nickname,login:profile.login,bookmarkKey})).ok;
-          if (!remembered) window.alert("Signed in for this session. Couldn’t save your sign-in on this phone.");
+          if (!remembered) window.alert("Signed in for this session. Couldn’t save your sign-in on this device.");
           else $("#lock").title = "Lock this chat";
         } else await device("clear");
       }
@@ -786,7 +820,10 @@ const Rooms = (() => {
         return true;
       }
       $("#gate-title").textContent = "Just us two";
-      $("#app-options").hidden = true;
+      // Windows invitations arrive through the clipboard, including when
+      // the app has already selected the last conversation on this PC.
+      $("#app-options").hidden = !desktop;
+      if (desktop) $("#app-options details").open = false;
       $("#choose-chat").hidden = !account;
       $("#switch-account").hidden = false;
       $("#gate .close").hidden = !!phone;
@@ -811,6 +848,9 @@ const Rooms = (() => {
     gate.close();
     location.assign(location.pathname + "#create-chat");
   };
+  if (desktop) $("#paste-link").onkeydown = e => {
+    if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); $("#paste-invite").click(); }
+  };
   $("#paste-invite").onclick = () => {
     const field = $("#paste-link");
     let link;
@@ -821,6 +861,7 @@ const Rooms = (() => {
       return;
     }
     field.value = "";
+    if (desktop) $("#secret").value = "";
     goToChat(link.hash);
   };
   unlock.onsubmit = e => {

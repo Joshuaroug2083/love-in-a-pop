@@ -1,0 +1,38 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Love in a Pop" Manufacturer="Love in a Pop" Version="1.0.0"
+           UpgradeCode="840A02F0-709A-4A73-BC20-48FF3CBDEF8A" Scope="perUser" InstallerVersion="500">
+    <MajorUpgrade Schedule="afterInstallExecute" DowngradeErrorMessage="A newer version of Love in a Pop is already installed."/>
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high"/>
+    <Icon Id="heart.ico" SourceFile="heart.ico"/>
+    <Property Id="ARPPRODUCTICON" Value="heart.ico"/>
+    <Property Id="ARPHELPLINK" Value="https://joshuaroug2083.github.io/love-in-a-pop/help/"/>
+    <Property Id="ARPNOMODIFY" Value="1"/>
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="PROGRAMS" Name="Programs">
+        <Directory Id="INSTALLDIR" Name="LoveInAPop"/>
+      </Directory>
+      <Directory Id="APPDATA" Name="LoveInAPop">
+        <Directory Id="USERDATA" Name="Desktop"/>
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="DesktopFolder"/>
+    <StandardDirectory Id="ProgramMenuFolder"/>
+    <Feature Id="App" Title="Love in a Pop">
+      <Component Id="Program" Guid="D4C5A959-4C4E-4C34-9734-A1910C4768B3" Directory="INSTALLDIR">
+        <RegistryValue Root="HKCU" Key="Software\LoveInAPop" Name="Installed" Type="integer" Value="1" KeyPath="yes"/>
+        <File Id="LoveApp" Source="bin\LoveInAPop.exe"/>
+        <File Source="bin\Microsoft.Web.WebView2.Core.dll"/>
+        <File Source="bin\Microsoft.Web.WebView2.WinForms.dll"/>
+        <File Source="bin\WebView2Loader.dll"/>
+        <File Source="bin\LICENSE.txt"/>
+        <File Source="bin\NOTICE.txt"/>
+        <Shortcut Id="Desktop" Directory="DesktopFolder" Name="Love in a Pop" Target="[#LoveApp]" WorkingDirectory="INSTALLDIR" Icon="heart.ico"/>
+        <Shortcut Id="Menu" Directory="ProgramMenuFolder" Name="Love in a Pop" Target="[#LoveApp]" WorkingDirectory="INSTALLDIR" Icon="heart.ico"/>
+        <RemoveFolder Id="CleanApp" On="uninstall"/>
+        <RemoveFile Id="ForgetLogin" Directory="USERDATA" Name="account.dat" On="uninstall"/>
+        <RemoveFile Id="ForgetTemp" Directory="USERDATA" Name="account.dat.new" On="uninstall"/>
+        <RemoveFile Id="ForgetGuide" Directory="USERDATA" Name="guide.seen" On="uninstall"/>
+      </Component>
+    </Feature>
+  </Package>
+</Wix>

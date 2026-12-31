@@ -19,11 +19,19 @@ with sync_playwright() as pw:
         p.evaluate('document.fonts.ready')
         assert p.url==site
         expect(p.locator('.primary')).to_contain_text('Download Android APK')
+        expect(p.locator('.windows-download')).to_have_text('Download for Windows')
         assert p.evaluate('document.documentElement.scrollWidth <= innerWidth && document.querySelector("header").offsetHeight < 120')
         if w==390: p.screenshot(path='tests/screenshots/pages-root.png')
+        if w==1280: p.screenshot(path='tests/screenshots/pages-windows.png')
         p.close()
     p=b.new_page()
     p.goto(site)
+    msi = p.locator('.windows-download').evaluate('e=>e.href')
+    installer=p.request.get(msi)
+    assert installer.status==200
+    expected=Path('downloads/Love-in-a-Pop.msi').read_bytes()
+    assert expected.startswith(bytes.fromhex('D0CF11E0A1B11AE1')) and installer.body()==expected
+    print("Windows download matches the built installer",flush=True)
     manifest=p.request.get(site+'downloads/latest.json')
     assert manifest.status==200
     release=manifest.json()

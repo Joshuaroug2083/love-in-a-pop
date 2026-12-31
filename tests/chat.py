@@ -1,5 +1,5 @@
 from playwright.sync_api import sync_playwright,expect
-import sys,secrets,base64,tempfile
+import sys,secrets,base64,tempfile,time
 from pathlib import Path
 out=Path(__file__).parent / "screenshots"
 out.mkdir(exist_ok=True)
@@ -30,6 +30,19 @@ def trace(p):
     return p
 def page(w=390,h=844):
     return trace(b.new_page(viewport={'width':w,'height':h},has_touch=True,is_mobile=True,permissions=['microphone','clipboard-write','clipboard-read'],reduced_motion='reduce'))
+def windows_page():
+    # Browser double for the Windows bridge. The real account store and tray
+    # are exercised separately in Windows.cs. Only disposable local credentials.
+    p=trace(b.new_page(viewport={'width':628,'height':781},permissions=['microphone','clipboard-write','clipboard-read'],reduced_motion='reduce'))
+    p.add_init_script("""window.LoveDevice={platform:"windows",postMessage(text){
+        const {op,seq,...fields}=JSON.parse(text);
+        if(op==="guide") return;
+        if(op==="save") sessionStorage.testProfile=JSON.stringify(fields);
+        if(op==="last") sessionStorage.testProfile=JSON.stringify({...JSON.parse(sessionStorage.testProfile),last:fields.room});
+        if(op==="clear") sessionStorage.removeItem("testProfile");
+        queueMicrotask(()=>this.onmessage({data:JSON.stringify({seq,ok:true,profile:JSON.parse(sessionStorage.testProfile||'{}')})}));
+    }}""")
+    return p
 def snap(p,name):
     if "screenshots" not in sys.argv:return
     p.screenshot(path=out/(name+'.png'))
@@ -180,7 +193,7 @@ def live_tests(a,g):
         expect(p.locator('#thread-title')).to_have_text(peer)
         expect(p.locator('#connection')).to_have_text('Online',timeout=12000)
     for p,other in ((g,a),(a,g)):
-        saved=p.evaluate("sessionStorage.getItem('love-in-a-pop.room.v1')")
+        saved=p.evaluate("sessionStorage.getItem(window.LoveDevice ? 'testProfile' : 'love-in-a-pop.room.v1')")
         assert saved and password not in saved and phrase not in saved
         p.reload()
         expect(p.locator('#account')).to_be_hidden()
@@ -274,10 +287,13 @@ def storage_tests(a,g):
         p.keyboard.press('Escape')
         expect(p.locator('#storage-dialog')).to_be_hidden()
         expect(p.locator('#storage')).to_be_focused()
-        expect(p.locator('.bubble')).to_have_count(3)
+        messages=['First test note','second reply']
+        if 'windows' in sys.argv: messages.append('From the phone')
+        messages.append('That clip')
+        expect(p.locator('.bubble')).to_have_count(len(messages))
         expect(p.locator('.bubble .quote')).to_have_text('Original message removed')
         expect(p.locator('.bubble .quote')).to_be_disabled()
-        expect(p.locator('.bubble p')).to_have_text(['First test note','second reply','That clip'])
+        expect(p.locator('.bubble p')).to_have_text(messages)
     clicked(a,'#storage')
     expect(a.locator('#space-status')).to_contain_text('No photos')
     snap(a,'storage-empty')
@@ -290,10 +306,15 @@ def accountClean(p):
     if p.is_closed():return
     p.close()
 with sync_playwright() as engine:
+    def next_window(start):
+        if 'windows' in sys.argv:
+            a.wait_for_timeout(max(0, int((61 - (time.monotonic()-start))*1000)))
+        return time.monotonic()
+    batch=time.monotonic()
     b=engine.chromium.launch(args=['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream'])
     pages=[]
     try:
-        a=page()
+        a=windows_page() if 'windows' in sys.argv else page()
         pages.append(a)
         goto(a,plain+'#create')
         skip(a)
@@ -342,6 +363,20 @@ with sync_playwright() as engine:
         waitFor(g,'.bubble:not(.sent) p')
         post(g,'second reply')
         waitFor(a,'.bubble:not(.sent) p')
+        if 'windows' in sys.argv:
+            same=page()
+            goto(same,base+'#chats')
+            login(same,"a",False)
+            expect(same.locator('#shelf strong')).to_have_text('Amara')
+            clicked(same,'#shelf strong')
+            same.fill('#secret',phrase)
+            clicked(same,'#unlock button')
+            expect(same.locator('#stream')).to_contain_text('First test note')
+            expect(same.locator('#stream')).to_contain_text('second reply')
+            post(same,'From the phone')
+            expect(a.locator('.bubble.sent p').last).to_have_text('From the phone')
+            same.close()
+            print('Same account and sent history on PC and mobile passed',flush=True)
         a.select_option('#lifetime','5')
         post(a,'Open me only once')
         waitFor(g,'.bubble:not(.sent) button:not(.reply):not(.quote)')
@@ -402,8 +437,12 @@ with sync_playwright() as engine:
         assert g.locator('.bubble audio').evaluate("el=>el.readyState >= 2 && !el.error")
         snap(g,'chat-media')
         print('Photo and simulated microphone note exchanged',flush=True)
+        # Three clients on one IP plus the full 30 MB upload and download can
+        # hit the Worker's 150-request minute. Keep the real limits in place.
+        batch=next_window(batch)
         with tempfile.TemporaryDirectory() as folder:
             video_tests(a,g,Path(folder))
+        next_window(batch)
         storage_tests(a,g)
         live_tests(a,g)
         with g.expect_navigation():

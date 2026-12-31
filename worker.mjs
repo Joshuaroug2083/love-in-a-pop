@@ -75,6 +75,10 @@ export default {
         // body, decryption key or read capability is involved here.
         const body = await req.json().catch(() => null);
         if (!Number.isSafeInteger(body?.offset) || body.offset < 0 || body.offset > 1000000) return fail(400);
+        // Windows listens for the same refresh signal while locked. It never
+        // needs to download the encrypted bookmarks or open any conversations.
+        if (body.watch != null && (!validKey(body.watch) || body.offset)) return fail(400);
+        const live = body.watch ? await profile.watchList(body.watch) : undefined;
         const ids = await profile.page(body.offset);
         const items = await Promise.all(ids.map(async id => {
           const thread = env.ROOMS.get(env.ROOMS.idFromString(id));
@@ -82,7 +86,7 @@ export default {
           const info = await thread.inbox(user,Number.isSafeInteger(through) ? through : 0);
           return info && {room:id,...info};
         }));
-        return reply({items:items.filter(Boolean),more:ids.length === 12});
+        return reply({items:items.filter(Boolean),more:ids.length === 12,live});
       }
       if (room === "remove-profile") return await profile.dropEmpty(await verifier(login)) ? reply({ok:true}) : fail(422);
       if (room === "list") {

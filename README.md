@@ -12,6 +12,22 @@ Tap **Make your own** to pick a letter type. **Help** opens an eight-part guide.
 
 Choose **Copy link**, paste into a private conversation and send. Communicate the code separately. Never share your account password. A link opens the account screen. The first other account with both the right code and the invitation can claim it. The app does not verify a legal identity. After the invitation is claimed, only those two accounts can participate.
 
+## Windows
+
+[Download Love in a Pop for Windows](https://joshuaroug2083.github.io/love-in-a-pop/downloads/Love-in-a-Pop.msi?v=1.0.0) · [Open in a browser](https://love-in-a-pop.joshuaredeem.workers.dev/#app)
+
+Open the MSI on Windows 10 or 11 x64 with .NET Framework 4.8 and WebView2 Runtime. It installs for the current user and adds desktop and Start menu shortcuts. The MSI is unsigned. Open the pink heart, choose **My chats** and sign in with your Android username and password. Use the same shared code. For a new chat, choose **Paste an invitation** and press Ctrl+V. In a chat, Enter sends and Shift+Enter adds a line.
+
+The Windows app loads the shared chat UI from the same origin as Android. An InPrivate WebView opens on the code screen. Remembering sign-in saves only the username, account ID, login proof, bookmark key and last room ID with Windows current-user data protection. A separate flag remembers whether you’ve seen the guide. Sign out removes the saved account. Minimizing, closing, locking Windows or sleeping discards the web view.
+
+With a remembered account, the tray uses the inbox endpoint and one-use account socket to check for new mail and confirm delivery. It never opens a room or marks a post read. Alerts need an awake, connected PC with Windows notifications enabled. Right-click the tray heart and choose **Quit** to exit. The app does not start at boot. Web changes load on reopening. For Windows shell upgrades, quit and run the newer MSI.
+
+### Build and test on Windows
+
+Run `dotnet tool install --tool-path windows/build/tools wix --version 5.0.2` once. From the repository root run `.\windows\Build.ps1 -Wix "$PWD\windows\build\tools\wix.exe"`. The script compiles the release with the .NET Framework compiler and packages the pinned WebView2 SDK files and notices. Only the release build writes `downloads/Love-in-a-Pop.msi`.
+
+With the local Worker on 127.0.0.1 port 8799, run `.\windows\Build.ps1 -Mode LocalTest` to exercise two isolated WebView2 sessions, account storage, messaging, tray delivery and sign-out. `-Mode LiveTest` checks only the live launch screen with a fresh temporary profile. The installer has no local origin or test mode.
+
 ## Android
 
 [Get the Android app](https://joshuaroug2083.github.io/love-in-a-pop/android/) or [find your chat again](https://joshuaroug2083.github.io/love-in-a-pop/help/).

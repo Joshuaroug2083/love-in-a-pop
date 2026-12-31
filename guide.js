@@ -39,7 +39,7 @@ const Guide = (() => {
       "Tap Lock when you leave. Sign in to My chats, pick your chat and type the shared code to return.",
       "Look for their name in My chats. If they left their name blank, choose Anonymous. Open an older Private invitation once to refresh its name.",
       "The chat with the newest message comes first. The pink number beside each name tells you how many messages you haven’t read.",
-      "On Android, remember your sign-in to start with your shared code. Either of you can tap Change code under the name. Agree on the new one first.",
+      "In the Android or Windows app, remember your sign-in to start with your shared code. Either of you can tap Change code under the name. Agree on the new one first.",
       "Need space? Tap Storage. Pick the files, tap Remove selected, then confirm. They disappear for both of you.",
       "End chat closes it for both of you. Chats also close after thirty days without a new message."
     ]],
@@ -73,6 +73,9 @@ const Guide = (() => {
   function mark() {
     memory = true;
     try { localStorage.setItem(key,"yes"); } catch { /* Private browsing */ }
+    if (window.LoveDevice?.platform === "windows" && !window.LoveDevice.guideSeen) {
+      window.LoveDevice.postMessage(JSON.stringify({op:"guide"}));
+    }
   }
 
   function stopSpeaking() {
