@@ -249,7 +249,7 @@ const Rooms = (() => {
       if (response.status === 507) {
         const {mediaLeft} = await response.json().catch(() => ({}));
         if (Number.isFinite(mediaLeft)) {
-          const message = "This file won’t fit. " + mediaSpace(mediaLeft) + " Discard it to keep texting.";
+          const message = "This file won’t fit. " + mediaSpace(mediaLeft) + " Tap Storage to free up space.";
           throw Object.assign(Error(message),{status:507});
         }
       }
@@ -261,7 +261,7 @@ const Rooms = (() => {
         410:"This letter has already been opened or has expired.",
         413:"This file is too large. Choose a smaller file. Videos can be up to 30 MB.",
         429:"Too many attempts. Wait a minute, then try again.",
-        507:"This chat is full. You can still read it or start a new chat."
+        507:"This chat is full. Tap Storage to remove files, or start a new chat."
       };
       throw Object.assign(Error(errors[response.status] || "Couldn’t complete this request. Try again."),{status:response.status});
     }
@@ -591,7 +591,7 @@ const Rooms = (() => {
       parts[i] = await readBytes(key,info.uid + "/" + i,parts[i]);
     }
     const node = await videoNode(new Blob(parts,{type:meta.type}));
-    if (room !== active || (duration && document.hidden)) return revoke(node);
+    if (room !== active || (duration ? document.hidden : !bubble.isConnected)) return revoke(node);
     if (duration) {
       node.disablePictureInPicture = true;
       node.setAttribute("controlslist","nodownload noremoteplayback");
@@ -677,7 +677,7 @@ const Rooms = (() => {
 
   function addPost(room,post,text) {
     const bubble = document.createElement("div");
-    if (post.kind === "gone") return;
+    if (post.kind === "gone" || room.removed?.has(post.id)) return;
     bubble.dataset.post = post.id;
     const mine = post.author === room.side;
     bubble.className = "bubble" + (mine ? " sent" : "");
@@ -700,7 +700,7 @@ const Rooms = (() => {
           if (post.kind === "video") return await loadVideo(room,post,load,bubble);
           const {box} = await api("media",{id:post.id},room);
           const bytes = new Uint8Array(await read(room.key,post.author + "/" + post.kind,box));
-          if (room !== active) return;
+          if (room !== active || !bubble.isConnected) return;
           const type = mimeTypes[bytes[0]];
           if (!type || image !== (bytes[0] === 0)) throw Error("Unsupported file.");
           const node = mediaNode(new Blob([bytes.subarray(1)],{type}));
@@ -723,6 +723,28 @@ const Rooms = (() => {
     stream.append(bubble);
   }
 
+  function removeBubble(id) {
+    const bubble = stream.querySelector('[data-post="' + id + '"]');
+    if (!bubble) return;
+    bubble.querySelectorAll("img,audio,video").forEach(revoke);
+    bubble.remove();
+  }
+
+  const storagePanel = createStoragePanel({
+    current:() => active, request:api, onEnded:() => closed(ended),
+    onRemoved(room,ids,left) {
+      if (room !== active) return;
+      room.mediaLeft = left;
+      for (const id of ids) {
+        // An older sync may still be adding earlier posts while decryption runs.
+        if (id > room.after) (room.removed ??= new Set()).add(id);
+        removeBubble(id);
+      }
+      status.textContent = attachment ? "Your attachment is still here. Tap the arrow to try sending it." : "";
+      refresh(room);
+    }
+  });
+
   async function refresh(room) {
     if (!room || room !== active || room.busy || thread.hidden) return;
     clearTimeout(timer);
@@ -732,7 +754,8 @@ const Rooms = (() => {
     try {
       const {posts,lastId,gone,revision,mediaLeft} = await api("sync",{after:room.after,revision:room.revision},room);
       if (room !== active) return;
-      for (const id of gone) stream.querySelector('[data-post="' + id + '"]')?.remove();
+      gone.forEach(removeBubble);
+      storagePanel.sync(mediaLeft,gone);
       room.revision = revision;
       room.mediaLeft = mediaLeft;
       if (room !== active) return;
@@ -746,6 +769,7 @@ const Rooms = (() => {
         if (room !== active) return;
         addPost(room,post,text);
         room.after = post.id;
+        room.removed?.delete(post.id);
       }
       if (stick || posts.some(p => p.author === room.side)) stream.scrollTop = stream.scrollHeight;
       connection.textContent = "Unlocked · " + (room.side === "owner" ? "Sender" : "Recipient");
@@ -764,6 +788,7 @@ const Rooms = (() => {
   function controls() {
     const busy = preparing || sending;
     lifetime.disabled = busy;
+    $("#storage").disabled = busy || !!recorder;
     $("#attach").disabled = busy || !!recorder || !!attachment;
     record.disabled = busy || !!attachment;
     record.classList.toggle("recording",!!recorder);
@@ -949,6 +974,7 @@ const Rooms = (() => {
   };
 
   function dispose() {
+    storagePanel.close();
     clearTimeout(timer);
     hideView();
     discard();

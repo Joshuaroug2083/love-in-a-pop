@@ -38,6 +38,7 @@ const Guide = (() => {
     ["Return or end", "Come back later", [
       "Tap Lock when you leave. Sign in to My chats, pick your chat and type the shared code to return.",
       "Lost the invite? The person who started the chat can tap Copy invite in My chats.",
+      "Need space? Tap Storage. Pick the files, tap Remove selected, then confirm. They disappear for both of you.",
       "End chat closes it for both of you. Chats also close after thirty days without a new message."
     ]]
   ];
@@ -90,8 +91,11 @@ const Guide = (() => {
     clip.onended = () => {
       if (playing !== clip) return;
       stopSpeaking();
-      // The recorded guide predates video. Read the new tip after the clip.
-      if (page === 4 && synth && window.SpeechSynthesisUtterance) speak([topics[4][2][1]]);
+      // Supplement the original recordings with newer tips.
+      if (synth && window.SpeechSynthesisUtterance) {
+        if (page === 4) speak([topics[4][2][1]]);
+        if (page === 6) speak([topics[6][2][2]]);
+      }
     };
     const unavailable = () => {
       if (playing !== clip) return;

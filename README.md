@@ -2,7 +2,7 @@
 
 [Create a letter](https://joshuaroug2083.github.io/love-in-a-pop/#create) · [My chats](https://love-in-a-pop.joshuaredeem.workers.dev/#chats)
 
-Tap **Make your own** to pick a letter type. **Help** opens a seven-part guide. Tap **Listen** to hear the current topic. Four topics have recorded narration. The other three topics and the video tip use browser read-aloud where available. The instructions never include your password, messages or invite links.
+Tap **Make your own** to pick a letter type. **Help** opens a seven-part guide. Tap **Listen** to hear the current topic. Four topics have recorded narration. The other three topics and the video and storage tips use browser read-aloud where available. The instructions never include your password, messages or invite links.
 
 ## Choose how to send
 
@@ -18,7 +18,11 @@ Sign in through **My chats** to return. The person who created the thread can co
 
 Tap **Media** (the picture icon) for a photo or a video up to **30 MB** (30,000,000 bytes). Preview it, then tap the pink arrow to send or **Discard** to choose again. Videos keep their original size and sound. Tap **Play video** to download a clip. Playback depends on both browsers supporting the format. MP4 with H.264 is a good choice. The browser reduces photos to JPEG. You can also send text or record a voice note of up to 60 seconds.
 
-Both participants share **512 MiB per chat**. New attachments can use the first 496 MiB, leaving 16 MiB for text. An empty chat fits 17 videos of 30 MB each. Other messages and unfinished uploads take up space too. Opening a view-once attachment frees its space. A chat has a separate limit of 1,500 posts and expires after 30 days without a new message.
+Both participants share **512 MiB per chat**. New attachments can use the first 496 MiB, leaving 16 MiB for text. An empty chat fits 17 videos of 30 MB each. Other messages and unfinished uploads take up space too. Opening a view-once attachment frees its space. A chat has a separate limit of 1,500 active posts and expires after 30 days without a new message.
+
+To free space, either person can tap **Storage** at the top of a chat. Files appear largest first. Pick photos, videos or voice notes, or tap **Select all**. Tap **Remove selected**, check the total, then tap **Remove**. Cancel to keep everything. Checking the list does not open view-once files.
+
+Removal is permanent for both people in the app. It frees storage and post slots. Text, the opening letter and files outside the selection stay in the chat. The other person sees the change on the next sync. Copies saved outside the app are unaffected.
 
 The limit applies to each chat. It does not set aside storage in advance. [Cloudflare’s free Durable Objects allowance](https://developers.cloudflare.com/durable-objects/platform/pricing/) includes 5 GB of storage across the whole account. If the account reaches a shared limit, requests can fail even when the chat has room.
 

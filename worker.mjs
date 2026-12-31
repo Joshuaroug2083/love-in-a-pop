@@ -5,6 +5,9 @@ const maxRoom = 512 * 1024 * 1024;
 // Keep the last 16 MiB available for text, even in a thread full of videos.
 const mediaCeiling = maxRoom - 16 * 1024 * 1024;
 const mediaLeft = bytes => Math.max(0, mediaCeiling - bytes);
+const maxPosts = 1500;
+// Each retired message advances revision once. Never reuse its ID.
+const full = room => room.lastId - room.revision >= maxPosts;
 const maxVideo = 30_000_000;
 const partSize = 2_000_000;
 const overhead = 28; // AES-GCM IV and authentication tag per chunk
@@ -20,7 +23,7 @@ export default {
   async fetch(req, env) {
     const url = new URL(req.url);
     if (req.method !== "POST" || req.headers.get("Origin") !== url.origin) return fail(403);
-    const route = /^\/api\/(login|register|list|remove-profile|create|[0-9a-f]{64}\/(?:open|sync|send|media|view|end|video-start|video-put|video-get|video-cancel))$/.exec(url.pathname);
+    const route = /^\/api\/(login|register|list|remove-profile|create|[0-9a-f]{64}\/(?:open|sync|send|media|view|end|storage|remove-media|video-start|video-put|video-get|video-cancel))$/.exec(url.pathname);
     if (!route) return fail(404);
     const [room, action] = route[1].split("/");
     const binary = action === "video-put";
@@ -79,7 +82,7 @@ export class LetterRoom extends DurableObject {
   async startVideo(size, side, room, now) {
     if (!Number.isSafeInteger(size) || size < 1) return fail(400);
     if (size > maxVideo) return fail(413);
-    if (room.lastId >= 1500) return fail(507);
+    if (full(room)) return fail(507);
     this.db.exec("CREATE TABLE IF NOT EXISTS videos (uid TEXT PRIMARY KEY, author TEXT, size INTEGER, post INTEGER UNIQUE, deadline INTEGER)");
     this.db.exec("CREATE TABLE IF NOT EXISTS parts (uid TEXT, idx INTEGER, data BLOB, PRIMARY KEY(uid,idx))");
     // A new attempt from this participant supersedes their unfinished upload.
@@ -133,6 +136,47 @@ export class LetterRoom extends DurableObject {
     return new Response(row.data,{headers:{
       "Content-Type":"application/octet-stream","Cache-Control":"no-store","X-Content-Type-Options":"nosniff"
     }});
+  }
+
+  // List only accessible file metadata. No encrypted payload, key or timed
+  // sender is needed to decide what to remove. Pre-video rooms have no videos table.
+  attachments() {
+    const videos = this.exists("videos");
+    const rows = this.db.exec(`
+      SELECT p.id,p.kind,p.at,CASE WHEN p.duration=0 THEN p.author END AS author,
+             length(CAST(p.box AS BLOB)) AS bytes,${videos ? "v.size" : "NULL"} AS size
+      FROM posts p ${videos ? "LEFT JOIN videos v ON v.post=p.id" : ""}
+      WHERE p.kind IN ('image','video','voice')
+    `).toArray();
+    for (const file of rows) {
+      if (file.size) file.bytes += storedBytes(file.size);
+    }
+    return rows.sort((a,b) => b.bytes - a.bytes || b.id - a.id);
+  }
+
+  removeMedia(room, ids) {
+    if (!Array.isArray(ids) || !ids.length || ids.length > maxPosts ||
+        ids.some(id => !Number.isSafeInteger(id) || id <= 0)) return fail(400);
+    const selected = new Set(ids);
+    const files = this.attachments();
+    const matches = files.filter(file => selected.has(file.id));
+    const removed = matches.map(file => file.id);
+    const freed = matches.reduce((total,file) => total + file.bytes,0);
+    // Use only IDs that are still attachments in this room. Concurrent removals
+    // or a view-once claim cannot debit the same file twice.
+    if (removed.length) {
+      const keys = JSON.stringify(removed);
+      this.ctx.storage.transactionSync(() => {
+        if (matches.some(file => file.kind === "video")) {
+          this.db.exec("DELETE FROM parts WHERE uid IN (SELECT uid FROM videos WHERE post IN (SELECT value FROM json_each(?)))",keys);
+          this.db.exec("DELETE FROM videos WHERE post IN (SELECT value FROM json_each(?))",keys);
+        }
+        this.db.exec("UPDATE posts SET box=NULL,kind='gone',author=NULL,duration=0 WHERE id IN (SELECT value FROM json_each(?))",keys);
+        this.db.exec("UPDATE room SET bytes=bytes-?,revision=revision+?",freed,removed.length);
+      });
+    }
+    return reply({removed,freed,mediaLeft:mediaLeft(room.bytes-freed),
+      files:files.filter(file => !selected.has(file.id))});
   }
 
   async alarm() {
@@ -216,6 +260,8 @@ export class LetterRoom extends DurableObject {
       await this.clear(room);
       return reply({ok: true});
     }
+    if (action === "storage") return reply({files:this.attachments(),mediaLeft:mediaLeft(room.bytes),mediaCapacity:mediaCeiling});
+    if (action === "remove-media") return this.removeMedia(room,body.ids);
     if (action === "sync") {
       const {after} = body;
       if (!Number.isSafeInteger(after) || after < 0) return fail(400);
@@ -226,8 +272,8 @@ export class LetterRoom extends DurableObject {
       for (const post of posts) {
         if (post.kind === "video") post.size = this.db.exec("SELECT size FROM videos WHERE post=?",post.id).one().size;
       }
-      const gone = body.revision === room.revision ? [] :
-        this.db.exec("SELECT id FROM posts WHERE kind='gone'").toArray().map(p => p.id);
+      const gone = !after || body.revision === room.revision ? [] :
+        this.db.exec("SELECT id FROM posts WHERE kind='gone' AND id<=?",after).toArray().map(p => p.id);
       return reply({posts, lastId: room.lastId, revision:room.revision, gone, mediaLeft:mediaLeft(room.bytes)});
     }
     if (action === "video-start") return this.startVideo(body.size,side,room,now);
@@ -268,7 +314,7 @@ export class LetterRoom extends DurableObject {
     if (!["text","image","voice","video"].includes(kind) || typeof box !== "string" ||
         box.length < 40 || box.length > (kind === "video" ? 512 : kind === "text" ? 14000 : 1740000) ||
         /[^a-zA-Z0-9_-]/.test(box)) return fail(400);
-    if (room.lastId >= 1500) return fail(507);
+    if (full(room)) return fail(507);
     if (kind !== "text" && box.length > mediaLeft(room.bytes)) return mediaFull(room.bytes);
     if (room.bytes + box.length > maxRoom) return fail(507);
     const id = room.lastId + 1;

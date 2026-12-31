@@ -46,6 +46,47 @@ def put(side, uid, index, data, status=200):
     call(side, "video-put", data, status, **{"X-Video": uid, "X-Part": str(index)})
 
 
+def test_storage():
+    assert call(owner, "storage", {})["files"] == []
+    call(guest, "storage", {}, 403)
+    call(guest, "remove-media", {"ids": [1]}, 403)
+    call(guest, "open", {"bookmark": bookmark})
+    for bad in ([], None, ["1"], [1.5], [-1], [0], [1, False]):
+        call(owner, "remove-media", {"ids": bad}, 400)
+    text = call(owner, "send", {"kind": "text", "box": token_hex(32), "duration": 0})
+    first = call(guest, "send", {"kind": "voice", "box": token_hex(50), "duration": 0})
+    # Older rooms have no video tables. An attachment can be removed by its recipient.
+    snapshot = call(owner, "storage", {})
+    assert [f["id"] for f in snapshot["files"]] == [first["id"]]
+    assert call(owner, "remove-media", {"ids": [first["id"], text["id"]]})["freed"] == 100
+    block = call(owner, "video-start", {"size": 1024})
+    put(owner, block["uid"], 0, bytes(1024 + 28))
+    video = call(owner, "send", {"kind": "video", "uid": block["uid"], "duration": 0, "box": token_hex(64)})
+    photo = call(guest, "send", {"kind": "image", "duration": 5, "box": token_hex(40)})
+    poll = call(owner, "sync", {"after": 0})
+    listing = call(guest, "storage", {})
+    assert [f["id"] for f in listing["files"]] == [video["id"], photo["id"]]
+    assert all("box" not in f and "uid" not in f for f in listing["files"])
+    assert listing["files"][1]["author"] is None
+    new = call(owner, "send", {"kind": "image", "duration": 0, "box": token_hex(40)})
+    selection = {"ids": [video["id"], photo["id"], photo["id"], text["id"]]}
+    result = call(guest, "remove-media", selection)
+    assert set(result["removed"]) == {video["id"], photo["id"]}
+    assert result["freed"] == 1024 + 28 + 128 + 80
+    assert result["mediaLeft"] == capacity - 64 - 80
+    assert call(owner, "remove-media", selection)["freed"] == 0
+    sync = call(owner, "sync", {"after": poll["lastId"], "revision": poll["revision"]})
+    assert set(result["removed"]).issubset(sync["gone"])
+    assert sync["mediaLeft"] == result["mediaLeft"]
+    assert [f["id"] for f in sync["posts"]] == [new["id"]]
+    assert call(guest, "media", new)["box"]
+    call(guest, "video-get", dict(video, index=0), 404)
+    call(owner, "media", video, 404)
+    call(owner, "view", photo, 404)
+    assert call(owner, "sync", {"after": 0})["posts"][0]["box"]
+    print("Both participants can free space without deleting text or newer files")
+
+
 def test_capacity():
     # Exercise the real chunk and post paths with synthetic, correctly sized payloads.
     size = 30_000_000
@@ -77,7 +118,16 @@ def test_capacity():
     assert call(guest, "sync", {"after": 0})["mediaLeft"] == 0
     call(guest, "view", ref)
     assert call(owner, "sync", {"after": 0})["mediaLeft"] > 29_000_000
-    call(guest, "video-start", {"size": 29_000_000})
+    pending = call(guest, "video-start", {"size": 29_000_000})
+    files = call(owner, "storage", {})["files"]
+    ids = [f["id"] for f in files]
+    result = call(owner, "remove-media", {"ids": ids})
+    assert result["removed"] == ids and result["files"] == []
+    assert result["freed"] == sum(f["bytes"] for f in files)
+    assert result["mediaLeft"] < capacity - 29_000_000
+    call(guest, "video-cancel", {"uid": pending["uid"]})
+    assert call(owner, "storage", {})["mediaLeft"] == capacity - 2 * len(text["box"])
+    print("Bulk removal restored the media space and preserved pending uploads and texts")
     print("18th full video blocked, text still works and timed viewing releases space")
 
 
@@ -88,10 +138,16 @@ try:
         "owner": sha256(owner.encode()).hexdigest(), "guest": sha256(guest.encode()).hexdigest(),
         "once": False, "intro": token_hex(32), "bookmark": bookmark,
     })["id"]
+    capacity = 496 * 1024 * 1024
+    test_storage()
+    call(owner, "end", {})
+    room = call(owner, "create", {
+        "owner": sha256(owner.encode()).hexdigest(), "guest": sha256(guest.encode()).hexdigest(),
+        "once": False, "intro": token_hex(32), "bookmark": bookmark,
+    })["id"]
     call(guest, "open", {"bookmark": bookmark})
     call(owner, "video-start", {"size": 30_000_001}, 413)
     call(owner, "video-start", {"size": 0}, 400)
-    capacity = 496 * 1024 * 1024
     assert call(owner, "sync", {"after": 0})["mediaLeft"] == capacity
     first = call(owner, "video-start", {"size": 30_000_000})
     call(owner, "video-cancel", {"uid": first["uid"]})

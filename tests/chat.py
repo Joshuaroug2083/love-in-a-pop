@@ -171,6 +171,56 @@ def video_tests(a,g,folder):
     expect(g.locator('.bubble.sent button',has_text='Sent · view once')).to_have_count(0,timeout=16000)
     print('Timed video played and disappeared on both sides',flush=True)
 
+def storage_tests(a,g):
+    for p in [g,a]:
+        clicked(p,'#storage')
+        expect(p.locator('#space-files input')).to_have_count(3,timeout=15000)
+        expect(p.locator('#review-remove')).to_be_disabled()
+        expect(p.locator('#space-files label').first).to_contain_text('Video')
+    g.locator('#space-files label').first.click()
+    for width,height in [(320,568),(768,1024),(1440,960),(430,840)]:
+        g.set_viewport_size({"width":width,"height":height})
+        assert g.evaluate("""() => {
+            const modal=document.querySelector('#storage-dialog');
+            const cta=document.querySelector('#review-remove');
+            return modal.scrollWidth<=modal.clientWidth && cta.getBoundingClientRect().bottom<=innerHeight &&
+                [...document.querySelectorAll('#thread header button,#space-files label,#review-remove,#toggle-files')]
+                    .every(el=>el.getBoundingClientRect().height>=44 && el.getBoundingClientRect().right<=innerWidth);
+        }""")
+        snap(g,'storage-'+str(width))
+    clicked(g,'#review-remove')
+    expect(g.locator('#keep-files')).to_be_focused()
+    snap(g,'storage-confirm')
+    clicked(g,'#keep-files')
+    expect(g.locator('#space-files input:checked')).to_have_count(1)
+    expect(a.locator('#space-files input')).to_have_count(3)
+    clicked(g,'#review-remove')
+    clicked(g,'#remove-files')
+    expect(g.locator('#space-status')).to_contain_text('Freed 30 MB',timeout=15000)
+    expect(g.locator('.bubble video')).to_have_count(0)
+    expect(a.locator('#space-files input')).to_have_count(2,timeout=20000)
+    expect(a.locator('.bubble button',has_text='Play video')).to_have_count(0)
+    clicked(a,'#toggle-files')
+    expect(a.locator('#space-files input:checked')).to_have_count(2)
+    clicked(a,'#review-remove')
+    clicked(a,'#remove-files')
+    expect(a.locator('#space-status')).to_contain_text('Freed',timeout=15000)
+    expect(a.locator('#space-files input')).to_have_count(0)
+    expect(g.locator('#space-files input')).to_have_count(0,timeout=20000)
+    for p in [a,g]:
+        p.keyboard.press('Escape')
+        expect(p.locator('#storage-dialog')).to_be_hidden()
+        expect(p.locator('#storage')).to_be_focused()
+        expect(p.locator('.bubble')).to_have_count(2)
+        expect(p.locator('.bubble p')).to_have_text(['First test note','second reply'])
+    clicked(a,'#storage')
+    expect(a.locator('#space-status')).to_contain_text('No photos')
+    snap(a,'storage-empty')
+    clicked(a,'#storage-dialog .close')
+    post(g,'Still here')
+    expect(a.locator('.bubble p',has_text='Still here')).to_be_visible(timeout=20000)
+    print('Storage list, cancel, removal from either side, sync and continued chat passed',flush=True)
+
 def accountClean(p):
     if p.is_closed():return
     p.close()
@@ -288,6 +338,7 @@ with sync_playwright() as engine:
         print('Photo and simulated microphone note exchanged',flush=True)
         with tempfile.TemporaryDirectory() as folder:
             video_tests(a,g,Path(folder))
+        storage_tests(a,g)
         with g.expect_navigation():
             clicked(g,'#lock')
         expect(g.locator('.unseal')).to_be_visible()

@@ -2,7 +2,7 @@ import {mkdir,copyFile,writeFile} from "node:fs/promises";
 
 await mkdir(".web/fonts",{recursive:true});
 await mkdir(".web/narration",{recursive:true});
-for (const file of [...[1,3,5,7].map(id => "narration/"+id+".mp3"), "index.html","heart.svg","love.css","love.js","notes.js","private.js","thread.css","guide.js",
+for (const file of [...[1,3,5,7].map(id => "narration/"+id+".mp3"), "index.html","heart.svg","love.css","love.js","notes.js","private.js","storage.js","thread.css","guide.js",
   "preview.png","fonts/fredoka.woff2","fonts/pacifico.woff2","fonts/fredoka-LICENSE.txt","fonts/pacifico-LICENSE.txt"]) {
   await copyFile(file, ".web/" + file);
 }
