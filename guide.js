@@ -40,6 +40,12 @@ const Guide = (() => {
       "Lost the invite? The person who started the chat can tap Copy invite in My chats.",
       "Need space? Tap Storage. Pick the files, tap Remove selected, then confirm. They disappear for both of you.",
       "End chat closes it for both of you. Chats also close after thirty days without a new message."
+    ]],
+    ["Live chat", "Talk in real time", [
+      "Online means the other person has this chat on screen. New messages appear on their own.",
+      "Swipe right or tap Reply on a message. Type your answer and send. Tap the quote to find the original.",
+      "Tap Sound to mute the alert. Tap Muted to hear it and turn it back on.",
+      "Refreshing this tab can remember your sign-in for a day. You still need the shared code. Tap Lock when you leave."
     ]]
   ];
   const dialog = document.querySelector("#guide");

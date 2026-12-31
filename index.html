@@ -18,10 +18,12 @@
   <link rel="icon" href="heart.svg" type="image/svg+xml">
   <link rel="stylesheet" href="love.css?v=7">
   <script defer src="love.js?v=7"></script>
-  <link rel="stylesheet" href="thread.css?v=9">
-  <script defer src="guide.js?v=9"></script>
+  <link rel="stylesheet" href="thread.css?v=10">
+  <script defer src="guide.js?v=10"></script>
   <script defer src="storage.js?v=9"></script>
-  <script defer src="private.js?v=9"></script>
+  <script defer src="realtime.js?v=10"></script>
+  <script defer src="replies.js?v=10"></script>
+  <script defer src="private.js?v=10"></script>
   <script defer src="notes.js?v=7"></script>
 </head>
 <body>
@@ -380,6 +382,7 @@
   <div class="sheet">
     <h2 id="vanishing-title">Just this once</h2>
     <p id="remaining" class="intro"></p>
+    <div id="once-quote" class="quote" hidden></div>
     <div id="single"></div>
     <button type="button" class="secondary" id="dismiss">Close now</button>
   </div>
@@ -401,6 +404,7 @@
       <p role="status" class="tip" id="gate-status"></p>
       <button type="submit" class="primary">Unlock</button>
     </form>
+    <button type="button" id="switch-account">Sign out</button>
   </div>
 </dialog>
 <section id="thread" aria-labelledby="thread-title" hidden>
@@ -415,7 +419,12 @@
     <div id="stream" role="log" aria-label="Chat messages" aria-live="polite">
       <p class="welcome">Find this thread in My chats. Keep your code.<br>Chats expire after 30 days without a new message.</p>
     </div>
+    <button type="button" id="new-messages" hidden>New messages ↓</button>
     <div class="chat-bottom">
+      <div id="reply-preview" hidden>
+        <div id="reply-text" class="quote" role="status"></div>
+        <button type="button" id="cancel-reply" aria-label="Cancel reply">×</button>
+      </div>
       <p role="status" id="chat-status" class="tip"></p>
       <div id="draft" hidden>
         <div id="sample"></div>
@@ -423,7 +432,15 @@
       </div>
       <div class="vanish-line">
         <button type="button" data-guide="4" class="help">Help</button>
-        <label for="lifetime">Message</label>
+        <button id="sound" type="button" aria-label="Message sound" aria-pressed="true">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M3 9h4l5-4v14l-5-4H3Z"/>
+            <path class="waves" d="M16 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/>
+            <path class="quiet" d="m16 9 6 6m0-6-6 6"/>
+          </svg>
+          <span>Sound</span>
+        </button>
+        <label class="sr-only" for="lifetime">Message</label>
         <select id="lifetime">
           <option value="0">Keep in chat</option>
           <option value="5">View once · 5 sec</option>

@@ -17,7 +17,7 @@ bookmark = token_hex(32)
 def call(side, action, data, status=200, retry=True, **headers):
     user, login = profiles[side]
     path = action
-    if action not in ("register", "create", "remove-profile"):
+    if action not in ("register", "create", "remove-profile", "list"):
         path = room + "/" + action
         headers["Authorization"] = "Bearer " + side
     binary = isinstance(data, bytes)
@@ -53,6 +53,16 @@ def test_storage():
     call(guest, "open", {"bookmark": bookmark})
     for bad in ([], None, ["1"], [1.5], [-1], [0], [1, False]):
         call(owner, "remove-media", {"ids": bad}, 400)
+    session = token_hex(32)
+    remembered = call(owner, "open", {"remember": sha256(session.encode()).hexdigest()})
+    assert remembered["resumeUntil"] > 0
+    tab = {"X-Tab": session}
+    assert call(owner, "open", {}, **tab)["side"] == "owner"
+    call(guest, "sync", {"after": 0}, 401, **tab)
+    call(owner, "list", {}, 401, **tab)
+    call(owner, "forget", {}, **tab)
+    call(owner, "sync", {"after": 0}, 401, **tab)
+    print("Reload grant limited to one participant and revoked by Lock")
     text = call(owner, "send", {"kind": "text", "box": token_hex(32), "duration": 0})
     first = call(guest, "send", {"kind": "voice", "box": token_hex(50), "duration": 0})
     # Older rooms have no video tables. An attachment can be removed by its recipient.
@@ -80,6 +90,17 @@ def test_storage():
     assert sync["mediaLeft"] == result["mediaLeft"]
     assert [f["id"] for f in sync["posts"]] == [new["id"]]
     assert call(guest, "media", new)["box"]
+    reply = {"kind": "text", "box": token_hex(32), "duration": 0, "replyTo": video["id"]}
+    call(guest, "send", reply, 422)
+    reply["replyTo"] = new["id"]
+    ref = call(guest, "send", reply)
+    assert call(owner, "sync", {"after": ref["id"]-1})["posts"][0]["replyTo"] == new["id"]
+    reply["duration"] = 5
+    timed = call(guest, "send", reply)
+    assert "replyTo" not in call(owner, "sync", {"after": timed["id"]-1})["posts"][0]
+    call(owner, "send", dict(reply, replyTo=timed["id"]), 422)
+    assert call(owner, "view", timed)["replyTo"] == new["id"]
+    print("Reply references and one-time restrictions passed")
     call(guest, "video-get", dict(video, index=0), 404)
     call(owner, "media", video, 404)
     call(owner, "view", photo, 404)

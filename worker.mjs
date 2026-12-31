@@ -22,8 +22,18 @@ const mediaFull = bytes => reply({error:507,mediaLeft:mediaLeft(bytes)},507);
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
-    if (req.method !== "POST" || req.headers.get("Origin") !== url.origin) return fail(403);
-    const route = /^\/api\/(login|register|list|remove-profile|create|[0-9a-f]{64}\/(?:open|sync|send|media|view|end|storage|remove-media|video-start|video-put|video-get|video-cancel))$/.exec(url.pathname);
+    if (req.headers.get("Origin") !== url.origin) return fail(403);
+    const ip = req.headers.get("CF-Connecting-IP") || "local";
+    if (req.method === "GET" && req.headers.get("Upgrade")?.toLowerCase() === "websocket") {
+      const match = /^\/api\/([0-9a-f]{64})\/live$/.exec(url.pathname);
+      if (!match) return fail(404);
+      if (!(await env.TRANSFERS.limit({key:ip})).success) return fail(429);
+      let id;
+      try { id = env.ROOMS.idFromString(match[1]); } catch { return fail(410); }
+      return env.ROOMS.get(id).fetch(req);
+    }
+    if (req.method !== "POST") return fail(403);
+    const route = /^\/api\/(login|register|list|remove-profile|create|[0-9a-f]{64}\/(?:open|sync|watch|forget|send|media|view|end|storage|remove-media|video-start|video-put|video-get|video-cancel))$/.exec(url.pathname);
     if (!route) return fail(404);
     const [room, action] = route[1].split("/");
     const binary = action === "video-put";
@@ -31,11 +41,15 @@ export default {
     const fresh = room === "create";
     const length = Number(req.headers.get("Content-Length"));
     if (!length || length > (binary ? partSize + overhead : action === "send" ? 1750000 : 16000)) return fail(413);
-    const ip = req.headers.get("CF-Connecting-IP") || "local";
     const limiter = fresh || room === "register" ? env.NEW_ROOMS : env.TRANSFERS;
     if (!(await limiter.limit({key: ip})).success) return fail(429);
     const user = req.headers.get("X-User");
-    if (user !== null || (!fresh && !action)) {
+    const tab = req.headers.get("X-Tab");
+    if (tab !== null) {
+      // The room verifies its own short-lived tab grant. It cannot be used
+      // for account operations, new invitations or opening a different room.
+      if (!action || !validKey(tab) || !validKey(user)) return fail(401);
+    } else if (user !== null || (!fresh && !action)) {
       const login = req.headers.get("X-Login");
       if (!validKey(user) || !validKey(login)) return fail(401);
       const profile = env.PROFILES.getByName(user);
@@ -69,7 +83,63 @@ export class LetterRoom extends DurableObject {
     return !!this.db.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",name).toArray().length;
   }
 
+  // Tab credentials authorize only the account side of one room. A valid room
+  // proof is still required. Socket tickets are single-use and last 30 seconds.
+  grant(digest, kind, user, side, expires) {
+    this.db.exec("CREATE TABLE IF NOT EXISTS grants (digest TEXT PRIMARY KEY, kind TEXT, user TEXT, side TEXT, expires INTEGER)");
+    this.db.exec("DELETE FROM grants WHERE expires<=?",Date.now());
+    this.db.exec("INSERT OR IGNORE INTO grants VALUES(?,?,?,?,?)",digest,kind,user,side,expires);
+  }
+
+  async listen(req) {
+    const [protocol,ticket] = (req.headers.get("Sec-WebSocket-Protocol") || "").split(/,\s*/);
+    if (protocol !== "updates" || !validKey(ticket)) return fail(403);
+    const digest = await verifier(ticket);
+    if (!this.exists() || !this.exists("grants")) return fail(403);
+    const now = Date.now();
+    if (!this.db.exec("SELECT 1 FROM room WHERE expires>?",now).toArray().length) return fail(410);
+    const grant = this.db.exec("DELETE FROM grants WHERE digest=? AND kind='socket' AND expires>? RETURNING side",digest,now).toArray()[0];
+    if (!grant) return fail(403);
+    const [client,server] = Object.values(new WebSocketPair());
+    this.ctx.acceptWebSocket(server,[grant.side]);
+    server.serializeAttachment({side:grant.side,visible:false});
+    return new Response(null,{status:101,webSocket:client,headers:{"Sec-WebSocket-Protocol":"updates"}});
+  }
+
+  // Updates carry no keys, message bodies or account details. All data still
+  // travels through the authenticated sync endpoint.
+  notify(ending = false, sender = null, id = 0) {
+    for (const socket of this.ctx.getWebSockets()) {
+      try {
+        if (ending) socket.close(4001,"Ended");
+        else if (sender && socket.deserializeAttachment()?.side !== sender) socket.send("message:" + id);
+        else socket.send("update");
+      } catch { /* The client will catch up when it reconnects. */ }
+    }
+  }
+
+  presence(exclude) {
+    const clients = this.ctx.getWebSockets()
+      .filter(s => s !== exclude && s.readyState === 1)
+      .map(s => ({socket:s,...s.deserializeAttachment()}));
+    const online = new Set(clients.filter(c => c.visible).map(c => c.side));
+    for (const {socket,side} of clients) {
+      try { socket.send(online.has(side === "guest" ? "owner" : "guest") ? "online" : "away"); }
+      catch { /* Closing connection */ }
+    }
+  }
+
+  webSocketMessage(socket, message) {
+    if (message !== "visible" && message !== "hidden") return socket.close(1008,"Invalid event");
+    const {side} = socket.deserializeAttachment();
+    socket.serializeAttachment({side,visible:message === "visible"});
+    this.presence();
+  }
+  webSocketClose(socket) { this.presence(socket); socket.close(); }
+  webSocketError(socket) { this.presence(socket); socket.close(); }
+
   async clear(room) {
+    this.notify(true);
     const id = this.ctx.id.toString();
     await Promise.all([room.creator,room.partner].filter(Boolean).map(user =>
       this.env.PROFILES.getByName(user).remove(id)
@@ -171,9 +241,11 @@ export class LetterRoom extends DurableObject {
           this.db.exec("DELETE FROM parts WHERE uid IN (SELECT uid FROM videos WHERE post IN (SELECT value FROM json_each(?)))",keys);
           this.db.exec("DELETE FROM videos WHERE post IN (SELECT value FROM json_each(?))",keys);
         }
+        if (this.exists("replies")) this.db.exec("DELETE FROM replies WHERE post IN (SELECT value FROM json_each(?))",keys);
         this.db.exec("UPDATE posts SET box=NULL,kind='gone',author=NULL,duration=0 WHERE id IN (SELECT value FROM json_each(?))",keys);
         this.db.exec("UPDATE room SET bytes=bytes-?,revision=revision+?",freed,removed.length);
       });
+      this.notify();
     }
     return reply({removed,freed,mediaLeft:mediaLeft(room.bytes-freed),
       files:files.filter(file => !selected.has(file.id))});
@@ -193,6 +265,7 @@ export class LetterRoom extends DurableObject {
 
   async fetch(req) {
     const action = new URL(req.url).pathname.split("/").pop();
+    if (action === "live") return this.listen(req);
     const body = await (action === "video-put" ? req.arrayBuffer() : req.json()).catch(() => null);
     if (!body || typeof body !== "object") return fail(400);
     const user = req.headers.get("X-User");
@@ -215,12 +288,20 @@ export class LetterRoom extends DurableObject {
     const token = req.headers.get("Authorization")?.replace(/^Bearer /, "");
     if (!validKey(token)) return fail(403);
     const auth = await verifier(token);
+    const tab = req.headers.get("X-Tab");
+    const digest = tab ? await verifier(tab) : null;
     const now = Date.now();
     if (!this.exists()) return fail(410);
     // All checks and the read-and-delete below are synchronous in the same object.
     // No other request can interleave between claiming a letter and removing it.
     const room = this.db.exec("SELECT * FROM room").toArray()[0];
     if (!room || room.expires <= now) return fail(410);
+    let grant;
+    if (digest) {
+      if (!room.owner || !this.exists("grants")) return fail(401);
+      grant = this.db.exec("SELECT side FROM grants WHERE kind='tab' AND digest=? AND user=? AND expires>?",digest,user,now).toArray()[0];
+      if (!grant) return fail(401);
+    }
     if (room.reset > now && room.failures >= 8) return fail(429);
     const side = auth === room.guest ? "guest" : auth === room.owner ? "owner" : null;
     if (!side) {
@@ -228,6 +309,7 @@ export class LetterRoom extends DurableObject {
       else this.db.exec("UPDATE room SET failures=failures+1");
       return fail(403);
     }
+    if (grant && grant.side !== side) return fail(401);
     let joining = false;
     if (room.owner) {
       if (!user) return fail(401);
@@ -250,11 +332,23 @@ export class LetterRoom extends DurableObject {
           await this.ctx.storage.deleteAll();
         }
       }
+      const resumeUntil = room.owner && !grant && validKey(body.remember) ? now + 86400000 : null;
+      if (resumeUntil) this.grant(body.remember,"tab",user,side,resumeUntil);
       if (joining) await this.env.PROFILES.getByName(user).store(this.ctx.id.toString(),body.bookmark);
-      return reply({intro, side, chat: !!room.owner, once: !!room.onceOnly});
+      return reply({intro, side, chat: !!room.owner, once: !!room.onceOnly,resumeUntil,lastId:room.lastId});
     }
     if (!room.owner) return fail(403);
 
+    if (action === "watch") {
+      if (!validKey(body.ticket)) return fail(400);
+      this.grant(body.ticket,"socket",user,side,now + 30000);
+      return reply({ok:true});
+    }
+    if (action === "forget") {
+      if (!grant) return fail(401);
+      this.db.exec("DELETE FROM grants WHERE digest=?",digest);
+      return reply({ok:true});
+    }
     if (action === "end") {
       this.db.exec("DELETE FROM room");
       await this.clear(room);
@@ -271,6 +365,13 @@ export class LetterRoom extends DurableObject {
       ).toArray();
       for (const post of posts) {
         if (post.kind === "video") post.size = this.db.exec("SELECT size FROM videos WHERE post=?",post.id).one().size;
+      }
+      if (posts.length && this.exists("replies")) {
+        const parents = this.db.exec("SELECT post,parent FROM replies WHERE post>? AND post<=?",after,posts.at(-1).id).toArray();
+        const refs = new Map(parents.map(row => [row.post,row.parent]));
+        for (const post of posts) {
+          if (post.kind !== "gone" && !post.duration && refs.has(post.id)) post.replyTo = refs.get(post.id);
+        }
       }
       const gone = !after || body.revision === room.revision ? [] :
         this.db.exec("SELECT id FROM posts WHERE kind='gone' AND id<=?",after).toArray().map(p => p.id);
@@ -293,9 +394,14 @@ export class LetterRoom extends DurableObject {
       const post = this.db.exec("SELECT * FROM posts WHERE id=? AND duration>0",body.id).toArray()[0];
       if (!post || post.kind === "gone") return fail(404);
       if (post.author === side) return fail(403);
+      if (this.exists("replies")) {
+        post.replyTo = this.db.exec("SELECT parent FROM replies WHERE post=?",post.id).toArray()[0]?.parent;
+        this.db.exec("DELETE FROM replies WHERE post=?",post.id);
+      }
       if (post.kind === "video") this.removeVideo(this.db.exec("SELECT * FROM videos WHERE post=?",body.id).one());
       this.db.exec("UPDATE posts SET box=NULL, kind='gone', author=NULL, duration=0 WHERE id=?",body.id);
       this.db.exec("UPDATE room SET revision=revision+1, bytes=bytes-?",post.box.length);
+      this.notify();
       return reply(post);
     }
     if (action === "media") {
@@ -317,6 +423,9 @@ export class LetterRoom extends DurableObject {
     if (full(room)) return fail(507);
     if (kind !== "text" && box.length > mediaLeft(room.bytes)) return mediaFull(room.bytes);
     if (room.bytes + box.length > maxRoom) return fail(507);
+    const parent = body.replyTo;
+    if (parent != null && (!Number.isSafeInteger(parent) ||
+        !this.db.exec("SELECT 1 FROM posts WHERE id=? AND kind!='gone' AND duration=0",parent).toArray().length)) return fail(422);
     const id = room.lastId + 1;
     if (kind === "video") {
       const video = this.pendingVideo(body.uid,side,now);
@@ -325,8 +434,14 @@ export class LetterRoom extends DurableObject {
       if (count !== Math.ceil(video.size / partSize)) return fail(400);
       this.db.exec("UPDATE videos SET post=?,deadline=NULL WHERE uid=?",id,video.uid);
     }
+    // Store the reference only. The browser reads the quote from the original message.
+    if (parent != null) {
+      this.db.exec("CREATE TABLE IF NOT EXISTS replies (post INTEGER PRIMARY KEY, parent INTEGER)");
+      this.db.exec("INSERT INTO replies VALUES(?,?)",id,parent);
+    }
     this.db.exec("INSERT INTO posts VALUES(?,?,?,?,?,?)",id, side, kind, now, box, duration);
     this.db.exec("UPDATE room SET expires=?, bytes=bytes+?, lastId=?",now + lifetime,box.length,id);
+    this.notify(false,side,id);
     // The original alarm checks the updated expiry before removing anything.
     return reply({id});
   }

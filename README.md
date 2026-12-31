@@ -2,7 +2,7 @@
 
 [Create a letter](https://joshuaroug2083.github.io/love-in-a-pop/#create) · [My chats](https://love-in-a-pop.joshuaredeem.workers.dev/#chats)
 
-Tap **Make your own** to pick a letter type. **Help** opens a seven-part guide. Tap **Listen** to hear the current topic. Four topics have recorded narration. The other three topics and the video and storage tips use browser read-aloud where available. The instructions never include your password, messages or invite links.
+Tap **Make your own** to pick a letter type. **Help** opens an eight-part guide. Tap **Listen** to hear the current topic. Four topics have recorded narration. The remaining topics and extra tips use browser read-aloud where available. The instructions never include your password, messages or invite links.
 
 ## Choose how to send
 
@@ -15,6 +15,14 @@ Choose **Copy link**, paste into a private conversation and send. Communicate th
 ## Use a chat
 
 Sign in through **My chats** to return. The person who created the thread can copy the invite again. Each participant needs the shared code to unlock the thread. There is no email, password reset or code recovery. Sign out with **Lock**. Either participant can choose **End chat** and confirm to remove it from both accounts. An account with no chats can be deleted from **My chats**.
+
+After you unlock a chat, refreshing it in the same tab asks for the shared code only. The app saves a room-specific sign-in token in session storage for up to 24 hours. It does not save your password, the shared code or decryption keys. **Lock** or **Sign out** clears the remembered sign-in. A fresh tab, expired sign-in or browser that blocks storage may require both steps again.
+
+**Online** means the other person has this chat visible. **Away** means no visible chat on their side is currently connected. Changes arrive over a private WebSocket and the app checks for updates periodically if it disconnects. Tap **New messages** to return to the latest while reading older posts.
+
+Swipe right or tap **Reply** on a regular message or attachment. Tap the quote in a reply to find the original. View-once messages cannot be quoted. A reply references the original by ID, so removing an attachment removes its preview too.
+
+Incoming messages play a short double pop while the chat is open and audio is allowed. Tap **Sound** to mute. Tap **Muted** to preview the sound and turn it back on. Only the preference is stored across sessions. Closed tabs receive no alerts.
 
 Tap **Media** (the picture icon) for a photo or a video up to **30 MB** (30,000,000 bytes). Preview it, then tap the pink arrow to send or **Discard** to choose again. Videos keep their original size and sound. Tap **Play video** to download a clip. Playback depends on both browsers supporting the format. MP4 with H.264 is a good choice. The browser reduces photos to JPEG. You can also send text or record a voice note of up to 60 seconds.
 

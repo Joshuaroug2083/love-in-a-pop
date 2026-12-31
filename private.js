@@ -55,6 +55,25 @@ const Rooms = (() => {
     },key,data.subarray(12));
   }
 
+  // A tab remembers only a revocable, room-specific grant. Never persist the
+  // profile proof, account key, shared phrase, room proof or decrypted content.
+  const tabKey = "love-in-a-pop.room.v1";
+  function clearTab() {
+    try { sessionStorage.removeItem(tabKey); } catch { /* Storage disabled */ }
+  }
+  function readTab(id,type) {
+    if (account || type === "once") return null;
+    try {
+      const item = JSON.parse(sessionStorage.getItem(tabKey));
+      if (item?.id === id && item.type === type && item.until > Date.now() &&
+          /^[0-9a-f]{64}$/.test(item.secret) && /^[0-9a-f]{64}$/.test(item.user)) return item;
+    } catch { /* A new sign-in works without browser storage. */ }
+    return null;
+  }
+  function saveTab(item) {
+    try { sessionStorage.setItem(tabKey,JSON.stringify(item)); } catch { /* Storage disabled */ }
+  }
+
   let account = null;
   let pending = null;
   let registering = false;
@@ -116,6 +135,7 @@ const Rooms = (() => {
       const profile = {id,nickname,key:derived.key,login:await derived.proof(id),check:await hash(password.trim())};
       await api(signup ? "register" : "login",{},null,profile);
       if (!accountDialog.open) return;
+      clearTab();
       account = profile;
       accountDialog.close();
       pending?.();
@@ -206,7 +226,7 @@ const Rooms = (() => {
       $("#profile-error").textContent = "End all chats before deleting this account. Refresh and try again.";
     }
   };
-  $("#logout").onclick = () => { account = null; location.replace(location.pathname + "?signedout"); };
+  $("#logout").onclick = () => { clearTab(); account = null; location.replace(location.pathname + "?signedout"); };
   $("#library-dialog .close").onclick = () => library.close();
   $("#library").onclick = e => {
     if (!hosted) return;
@@ -230,7 +250,10 @@ const Rooms = (() => {
       headers["X-Video"] = data.uid;
       headers["X-Part"] = String(data.index);
     }
-    if (profile) {
+    if (room?.tab) {
+      headers["X-User"] = room.tab.user;
+      headers["X-Tab"] = room.tab.secret;
+    } else if (profile) {
       headers["X-User"] = profile.id;
       headers["X-Login"] = profile.login;
     }
@@ -240,7 +263,7 @@ const Rooms = (() => {
     try {
       response = await fetch("/api/" + path, {
         method:"POST",headers,body:binary ? data.part : JSON.stringify(data),cache:"no-store",
-        credentials:"omit",redirect:"error",signal:AbortSignal.timeout(binary || action === "video-get" ? 120000 : 30000)
+        credentials:"omit",redirect:"error",keepalive:action === "forget",signal:AbortSignal.timeout(binary || action === "video-get" ? 120000 : 30000)
       });
     } catch {
       throw Error("Couldn’t connect. Check your internet and try again.");
@@ -260,6 +283,7 @@ const Rooms = (() => {
         403:"That code or link didn’t work. Check both and try again.",
         410:"This letter has already been opened or has expired.",
         413:"This file is too large. Choose a smaller file. Videos can be up to 30 MB.",
+        422:"The original message is no longer available. Cancel the reply and send again.",
         429:"Too many attempts. Wait a minute, then try again.",
         507:"This chat is full. Tap Storage to remove files, or start a new chat."
       };
@@ -300,6 +324,7 @@ const Rooms = (() => {
   }
 
   function closed(text) {
+    if (text === ended) clearTab();
     dispose();
     if (gate.open) gate.close();
     if ($("#confirm-end").open) $("#confirm-end").close();
@@ -324,7 +349,7 @@ const Rooms = (() => {
     if (!match || !hosted) return false;
     onOpen = show;
     const [,type,id,salt,secret] = match;
-    invite = {type,id,salt,secret};
+    invite = {type,id,salt,secret,tab:readTab(id,type)};
     card.classList.add("gift");
     $(".utilities").hidden = true;
     const once = type === "once";
@@ -346,20 +371,27 @@ const Rooms = (() => {
     else status.textContent = "Unlocking…";
     try {
       const k = await keys(context.salt, code);
-      const room = {id:context.id,key:k.key,token:await k.proof(context.secret),after:0,interaction:Date.now()};
-      const entry = context.type === "chat" ? await bookmark(context.salt,context.secret,"chat","Private invitation") : null;
-      const data = await api("open",{bookmark:entry},room);
+      const room = {id:context.id,key:k.key,token:await k.proof(context.secret),after:0,tab:context.tab};
+      const entry = context.type === "chat" && !context.tab ?
+        await bookmark(context.salt,context.secret,"chat","Private invitation") : null;
+      const secret = !once && !context.tab ? hex(randomBytes(32)) : null;
+      const data = await api("open",{bookmark:entry,remember:secret ? await hash(secret) : null},room);
       if (!once && !gate.open) return;
       room.side = data.side;
+      room.notified = data.lastId ?? 0;
       room.once = data.once;
       const note = data.intro ? JSON.parse(decoder.decode(await read(k.key,"letter",data.intro))) : null;
       if (!once && !gate.open) return;
       $("#secret").value = "";
       if (gate.open) gate.close();
       stopConfetti();
+      if (secret && data.resumeUntil) {
+        room.saved = {id:room.id,type:context.type,user:account.id,nickname:account.nickname,secret,until:data.resumeUntil};
+        saveTab(room.saved);
+      }
       active = room;
       unlocked = true;
-      if (data.chat && (room.side === "owner" || !note)) return openThread();
+      if (data.chat && (context.tab || room.side === "owner" || !note)) return openThread();
       if (!note) return closed("This letter has already been opened.");
       onOpen(note);
       celebrate();
@@ -369,6 +401,7 @@ const Rooms = (() => {
       button.querySelector(".repeat").setAttribute("hidden","");
       say(data.once ? "This letter won’t reopen. Read it before you leave." : "Keep your link to come back.");
     } catch (err) {
+      if (err.status === 401 && context.tab) return signOut();
       if (err.status === 410) return closed(once ? err.message : "This chat has ended or expired.");
       const error = err.name === "OperationError" ? "This link appears damaged." : err.message;
       if (once) say(error);
@@ -390,11 +423,11 @@ const Rooms = (() => {
       else openThread();
     } else if (invite.type === "once") enter("");
     else {
-      if (!account) {
+      if (!account && !invite.tab) {
         requireAccount(handleClick);
         return true;
       }
-      $("#gate-account").textContent = "Signed in as " + account.nickname + ". Enter the shared phrase for this chat.";
+      $("#gate-account").textContent = "Signed in as " + (account || invite.tab).nickname + ". Enter the shared phrase for this chat.";
       $("#gate-status").textContent = "";
       gate.showModal();
       if (invite.type === "chat" && !Guide.seen()) Guide.welcome(3);
@@ -404,11 +437,12 @@ const Rooms = (() => {
   }
 
   $("#gate .close").onclick = () => gate.close();
+  $("#switch-account").onclick = () => signOut();
   gate.addEventListener("close", () => { $("#secret").value = ""; });
   unlock.onsubmit = e => {
     e.preventDefault();
     const code = $("#secret").value.trim();
-    if (code) enter(code);
+    if (code) { sound.prime(); enter(code); }
     else $("#gate-status").textContent = "Please enter your shared code.";
   };
 
@@ -426,6 +460,21 @@ const Rooms = (() => {
   const ended = "This chat has ended or expired. Neither link can open it again.";
   const mimeTypes = ["image/jpeg","audio/webm","audio/mp4","audio/ogg"];
 
+  const sound = createMessageSound($("#sound"));
+  const replies = createReplies({stream,input,canReply:() => !sending && !preparing && !recorder});
+  function incoming(room,id) {
+    if (active !== room || !Number.isSafeInteger(id) || id <= room.notified) return;
+    room.notified = id;
+    if (!recorder) sound.play();
+  }
+
+  function showPresence(room,state) {
+    if (room !== active) return;
+    room.peer = state;
+    connection.dataset.peer = state || "";
+    connection.textContent = state === "online" ? "Online" : state === "away" ? "Away" : "Connected";
+  }
+
   function openThread() {
     if (active.once) {
       $(".greeting").textContent = "";
@@ -438,7 +487,20 @@ const Rooms = (() => {
     thread.hidden = false;
     $("#thread-title").textContent = "Just us two";
     connection.textContent = active.side === "owner" ? "Your sender link" : "Your invitation";
-    refresh(active);
+    const room = active;
+    room.updates = watchChat({
+      room,
+      async ticket() {
+        const key = hex(randomBytes(32));
+        await api("watch",{ticket:await hash(key)},room);
+        return key;
+      },
+      changed:() => refresh(room),
+      presence:state => showPresence(room,state),
+      incoming:id => incoming(room,id),
+      ended:() => { if (room === active) closed(ended); }
+    });
+    refresh(room);
     $("#lock").focus({preventScroll:true});
   }
 
@@ -547,7 +609,7 @@ const Rooms = (() => {
     return parts;
   }
 
-  async function sendVideo(room,blob,label,duration) {
+  async function sendVideo(room,blob,label,duration,replyTo) {
     sample.firstElementChild.pause();
     const size = blob.size;
     const raw = randomBytes(32);
@@ -562,7 +624,7 @@ const Rooms = (() => {
         await api("video-put",{uid,index,part},room);
       },percent => status.textContent = "Sending video · " + percent + "%");
       if (room !== active) throw Error("Chat closed.");
-      await api("send",{kind:"video",uid,box,duration},room);
+      await api("send",{kind:"video",uid,box,duration,replyTo},room);
     } catch (err) {
       // A disconnected browser may miss this cleanup. The room alarm also removes abandoned uploads.
       if (room === active) api("video-cancel",{uid},room).catch(() => {});
@@ -581,7 +643,7 @@ const Rooms = (() => {
     if (room !== active || (duration && document.hidden)) throw Error("Open this video when you’re ready.");
     // A unique key per video lets us finish the download before claiming a timed post.
     // The server releases the sealed key only once and deletes the chunks at claim.
-    const {box} = duration ? await api("view",{id},room) : info;
+    const {box,replyTo} = duration ? await api("view",{id},room) : info;
     if (duration) bubble.remove();
     const label = author + "/video" + (duration ? "/" + duration : "");
     const meta = JSON.parse(decoder.decode(await read(room.key,videoLabel(label,info),box)));
@@ -595,7 +657,7 @@ const Rooms = (() => {
     if (duration) {
       node.disablePictureInPicture = true;
       node.setAttribute("controlslist","nodownload noremoteplayback");
-      openOnlyOnce(node,duration);
+      openOnlyOnce(node,duration,replyTo);
     } else {
       button.replaceWith(node);
       node.scrollIntoView({block:"nearest"});
@@ -614,12 +676,14 @@ const Rooms = (() => {
     clearTimeout(deadline);
     revoke(single.firstElementChild);
     single.replaceChildren();
+    replies.forViewer(null);
     if (onceDialog.open) onceDialog.close();
   }
   $("#dismiss").onclick = hideView;
   onceDialog.addEventListener("cancel",hideView);
 
-  function openOnlyOnce(node,seconds) {
+  function openOnlyOnce(node,seconds,replyTo) {
+    replies.forViewer(replyTo);
     const until = Date.now() + seconds * 1000;
     single.replaceChildren(node);
     const tick = () => {
@@ -662,7 +726,7 @@ const Rooms = (() => {
           if (!type || (type === "image/jpeg") !== (data.kind === "image")) throw Error("Unsupported file.");
           node = mediaNode(new Blob([bytes.subarray(1)],{type}));
         }
-        openOnlyOnce(node,data.duration);
+        openOnlyOnce(node,data.duration,data.replyTo);
       } catch (err) {
         if (err.status === 410) return closed(ended);
         if (err.status === 404) bubble.remove();
@@ -720,10 +784,12 @@ const Rooms = (() => {
     time.textContent = (post.duration ? "Anonymous" : mine ? "You" : "Them") + " · " +
       new Date(post.at).toLocaleTimeString([], {hour:"numeric",minute:"2-digit"});
     bubble.append(time);
+    replies.decorate(bubble,post,mine,text,time);
     stream.append(bubble);
   }
 
   function removeBubble(id) {
+    replies.forget(id);
     const bubble = stream.querySelector('[data-post="' + id + '"]');
     if (!bubble) return;
     bubble.querySelectorAll("img,audio,video").forEach(revoke);
@@ -745,8 +811,21 @@ const Rooms = (() => {
     }
   });
 
+  const jump = $("#new-messages");
+  const nearBottom = () => stream.scrollHeight - stream.scrollTop - stream.clientHeight < 80;
+  const jumpToLatest = () => {
+    jump.hidden = true;
+    stream.scrollTop = stream.scrollHeight;
+  };
+  jump.onclick = jumpToLatest;
+  stream.onscroll = () => { if (nearBottom()) jump.hidden = true; };
+
   async function refresh(room) {
-    if (!room || room !== active || room.busy || thread.hidden) return;
+    if (!room || room !== active || thread.hidden) return;
+    if (room.busy) {
+      room.again = true;
+      return;
+    }
     clearTimeout(timer);
     if (document.hidden) return;
     room.busy = true;
@@ -759,7 +838,7 @@ const Rooms = (() => {
       room.revision = revision;
       room.mediaLeft = mediaLeft;
       if (room !== active) return;
-      const stick = stream.scrollHeight - stream.scrollTop - stream.clientHeight < 80;
+      const stick = nearBottom();
       for (const post of posts) {
         let text = "";
         if (post.kind === "text" && !post.duration) {
@@ -767,20 +846,27 @@ const Rooms = (() => {
           catch { text = "This message couldn’t be read."; }
         }
         if (room !== active) return;
+        if (post.kind !== "gone" && post.author !== room.side) incoming(room,post.id);
         addPost(room,post,text);
         room.after = post.id;
         room.removed?.delete(post.id);
       }
-      if (stick || posts.some(p => p.author === room.side)) stream.scrollTop = stream.scrollHeight;
-      connection.textContent = "Unlocked · " + (room.side === "owner" ? "Sender" : "Recipient");
-      delay = room.after < lastId ? 30 : Date.now() - room.interaction > 60000 ? 12000 : 4000;
+      if (stick || posts.some(p => p.author === room.side)) jumpToLatest();
+      else if (posts.some(p => p.kind !== "gone")) jump.hidden = false;
+      showPresence(room,room.updates.live ? room.peer : null);
+      // Keep polling as a fallback if WebSockets are unavailable or silently drop.
+      delay = room.after < lastId ? 30 : room.updates.live ? 30000 : 3000;
     } catch (err) {
       if (room !== active) return;
       if (err.status === 410) return closed(ended);
+      if (err.status === 401 && room.tab) return signOut();
+      connection.dataset.peer = "";
       connection.textContent = "Reconnecting…";
       delay = err.status === 429 ? 60000 : 8000;
     } finally {
       room.busy = false;
+      if (room.again && delay < 60000) delay = 40;
+      room.again = false;
       if (room === active) timer = setTimeout(() => refresh(room),delay);
     }
   }
@@ -798,6 +884,7 @@ const Rooms = (() => {
     input.readOnly = sending;
     $("#send-now").disabled = busy || !!recorder || !(attachment || input.value.trim());
     $("#discard").disabled = sending;
+    $("#cancel-reply").disabled = sending;
     draft.hidden = !recorder && !attachment;
   }
 
@@ -939,11 +1026,12 @@ const Rooms = (() => {
     status.textContent = "Sending…";
     const kind = attachment?.kind || "text";
     const duration = Number(lifetime.value);
+    const replyTo = replies.id;
     controls();
     try {
       const label = room.side + "/" + kind + (duration ? "/" + duration : "");
       if (kind === "video") {
-        await sendVideo(room,attachment.blob,label,duration);
+        await sendVideo(room,attachment.blob,label,duration,replyTo);
       } else {
         let data = input.value.trim();
         if (attachment) {
@@ -954,14 +1042,14 @@ const Rooms = (() => {
         }
         const box = await seal(room.key,label,data);
         if (room !== active) return;
-        await api("send",{kind,box,duration},room);
+        await api("send",{kind,box,duration,replyTo},room);
       }
       if (room !== active) return;
       if (!attachment) input.value = "";
+      replies.reset();
       lifetime.value = "0";
       lifetime.onchange();
       discard();
-      room.interaction = Date.now();
       refresh(room);
     } catch (err) {
       if (err.status === 410) return closed(ended);
@@ -974,6 +1062,10 @@ const Rooms = (() => {
   };
 
   function dispose() {
+    active?.updates?.stop();
+    replies.clear();
+    sound.stop();
+    jump.hidden = true;
     storagePanel.close();
     clearTimeout(timer);
     hideView();
@@ -998,18 +1090,34 @@ const Rooms = (() => {
       else $("#end-status").textContent = err.message;
     }
   };
-  $("#lock").onclick = () => {
+  function signOut() {
+    clearTab();
+    const tab = active?.tab || active?.saved;
+    if (tab) api("forget",{},{...active,tab}).catch(() => {});
     dispose();
+    account = null;
     location.reload();
-  };
+  }
+  $("#lock").onclick = signOut;
   window.addEventListener("pagehide",() => {
     if (invite) closed("Locked.");
     account = null;
   });
   window.addEventListener("pageshow",e => { if (hosted && e.persisted) location.reload(); });
+  function resumeChat() {
+    if (!active || thread.hidden || document.hidden) return;
+    active.updates?.resume();
+    refresh(active);
+  }
+  window.addEventListener("online",resumeChat);
+  window.addEventListener("offline",() => {
+    if (!active || thread.hidden) return;
+    connection.dataset.peer = "";
+    connection.textContent = "Reconnecting…";
+  });
   document.addEventListener("visibilitychange",() => {
     if (document.hidden && onceDialog.open) hideView();
-    if (!thread.hidden && !document.hidden) refresh(active);
+    resumeChat();
   });
   controls();
   return {create,setup,enterInvitation,handleClick,service,plain,hosted,local,connect,goToChat,requireAccount,signedIn:() => !!account};

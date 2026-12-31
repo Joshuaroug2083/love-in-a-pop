@@ -258,3 +258,36 @@ body:has(#thread:not([hidden])) .home-help{display:none}
   #storage-dialog .sheet{max-height:none}
   #space-files{max-height:45vh}
 }
+
+#switch-account{display:block;margin:10px auto -6px;min-height:44px;padding:0 12px;color:#a11648;text-decoration:underline;text-underline-offset:3px}
+#thread #new-messages{align-self:center;flex:none;margin:0 0 6px;background:#b41851;color:white;font-size:15px;padding:0 18px;border-radius:24px}
+
+#connection[data-peer="online"]{display:inline-flex;gap:5px;align-items:center;color:#226345}
+#connection[data-peer="online"]::before{content:"";width:8px;height:8px;border-radius:50%;background:#168153}
+#thread #sound{display:flex;align-items:center;gap:4px;color:#9d1846;font-weight:550;min-height:44px;padding:0 7px}
+#sound svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linejoin:round;stroke-linecap:round}
+#sound[aria-pressed="true"] .quiet,#sound[aria-pressed="false"] .waves{display:none}
+#stream{overflow-x:hidden}
+.bubble:has(.reply){padding-bottom:4px;touch-action:pan-y pinch-zoom}
+.bubble.referenced{outline:3px solid #bb245a;outline-offset:3px}
+.bubble footer{display:flex;align-items:center;justify-content:space-between;gap:10px}
+#thread .bubble .reply{font-size:14px;color:#9c1844;background:transparent;min-height:36px;margin-left:-6px;padding:0 6px}
+.bubble footer small{margin:0}
+#thread .bubble .reply:hover{background:#fff5f7}
+#thread .quote,#once-quote{
+  display:block;min-width:0;max-width:100%;padding:7px 10px;border-radius:9px;
+  border-left:3px solid #c71652;background:#ffe7ef;color:#761b40;text-align:left;
+}
+#thread .bubble .quote{margin-bottom:8px;width:100%;font-weight:400}
+#thread .sent .quote{background:#fff2f6}
+.quote strong,.quote span{display:block;font-size:14px;line-height:1.3;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.quote strong{font-weight:600;color:#a01649}
+#reply-preview{display:flex;align-items:center;gap:6px;margin:0 2px 7px}
+#reply-text{flex:1}
+#thread #cancel-reply{font:24px system-ui;min-width:44px;color:#a11648}
+@media(max-width:365px){
+  #thread #sound{padding:0 3px;gap:2px}
+  #thread .vanish-line{gap:3px}
+  #lifetime{padding-inline:6px}
+  #thread .help{padding-inline:3px}
+}
