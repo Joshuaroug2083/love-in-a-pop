@@ -1,0 +1,26 @@
+plugins { id 'com.android.application' version '8.13.2' }
+
+android {
+    namespace 'com.loveinapop.app'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'com.loveinapop.app'
+        minSdk 26
+        targetSdk 36
+        versionCode 1
+        versionName '1.0.0'
+    }
+    buildTypes {
+        release { minifyEnabled true; shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+dependencies {
+    implementation 'org.jetbrains.kotlin:kotlin-stdlib:2.0.21'
+    implementation 'androidx.webkit:webkit:1.14.0'
+}

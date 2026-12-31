@@ -33,7 +33,7 @@ export default {
       return env.ROOMS.get(id).fetch(req);
     }
     if (req.method !== "POST") return fail(403);
-    const route = /^\/api\/(login|register|list|remove-profile|create|[0-9a-f]{64}\/(?:open|sync|watch|forget|send|media|view|end|storage|remove-media|video-start|video-put|video-get|video-cancel))$/.exec(url.pathname);
+    const route = /^\/api\/(login|register|list|inbox|remove-profile|create|[0-9a-f]{64}\/(?:open|key|change-code|ack|sync|watch|forget|send|media|view|end|storage|remove-media|video-start|video-put|video-get|video-cancel))$/.exec(url.pathname);
     if (!route) return fail(404);
     const [room, action] = route[1].split("/");
     const binary = action === "video-put";
@@ -55,6 +55,20 @@ export default {
       const profile = env.PROFILES.getByName(user);
       const status = await profile.authenticate(await verifier(login),room === "register");
       if (status !== 200) return fail(status);
+      if (room === "inbox") {
+        // Background access is account-only. No code, link, name, message
+        // body, decryption key or read capability is involved here.
+        const body = await req.json().catch(() => null);
+        if (!Number.isSafeInteger(body?.offset) || body.offset < 0 || body.offset > 1000000) return fail(400);
+        const ids = await profile.page(body.offset);
+        const items = await Promise.all(ids.map(async id => {
+          const thread = env.ROOMS.get(env.ROOMS.idFromString(id));
+          const through = body.delivered?.[id];
+          const info = await thread.inbox(user,Number.isSafeInteger(through) ? through : 0);
+          return info && {room:id,...info};
+        }));
+        return reply({items:items.filter(Boolean),more:ids.length === 12});
+      }
       if (room === "remove-profile") return await profile.dropEmpty(await verifier(login)) ? reply({ok:true}) : fail(422);
       if (!fresh && !action) return reply({chats:await profile.list()});
     }
@@ -122,17 +136,22 @@ export class LetterRoom extends DurableObject {
     const clients = this.ctx.getWebSockets()
       .filter(s => s !== exclude && s.readyState === 1)
       .map(s => ({socket:s,...s.deserializeAttachment()}));
-    const online = new Set(clients.filter(c => c.visible).map(c => c.side));
+    const now = Date.now();
     for (const {socket,side} of clients) {
-      try { socket.send(online.has(side === "guest" ? "owner" : "guest") ? "online" : "away"); }
+      const others = clients.filter(c => c.side !== side && c.visible);
+      const active = others.filter(c => c.until > now);
+      const status = active.some(c => c.activity === "recording") ? "recording" :
+        active.some(c => c.activity === "typing") ? "typing" : others.length ? "online" : "away";
+      try { socket.send(status); }
       catch { /* Closing connection */ }
     }
   }
 
   webSocketMessage(socket, message) {
-    if (message !== "visible" && message !== "hidden") return socket.close(1008,"Invalid event");
-    const {side} = socket.deserializeAttachment();
-    socket.serializeAttachment({side,visible:message === "visible"});
+    if (!["visible","hidden","typing","recording"].includes(message)) return socket.close(1008,"Invalid event");
+    const {side,activity,until} = socket.deserializeAttachment();
+    if (message === activity && until > Date.now()+5000) return;
+    socket.serializeAttachment({side,visible:message !== "hidden",activity:message,until:Date.now()+6500});
     this.presence();
   }
   webSocketClose(socket) { this.presence(socket); socket.close(); }
@@ -241,6 +260,7 @@ export class LetterRoom extends DurableObject {
           this.db.exec("DELETE FROM parts WHERE uid IN (SELECT uid FROM videos WHERE post IN (SELECT value FROM json_each(?)))",keys);
           this.db.exec("DELETE FROM videos WHERE post IN (SELECT value FROM json_each(?))",keys);
         }
+        if (this.exists("receipts")) this.db.exec("DELETE FROM receipts WHERE post IN (SELECT value FROM json_each(?))",keys);
         if (this.exists("replies")) this.db.exec("DELETE FROM replies WHERE post IN (SELECT value FROM json_each(?))",keys);
         this.db.exec("UPDATE posts SET box=NULL,kind='gone',author=NULL,duration=0 WHERE id IN (SELECT value FROM json_each(?))",keys);
         this.db.exec("UPDATE room SET bytes=bytes-?,revision=revision+?",freed,removed.length);
@@ -261,6 +281,33 @@ export class LetterRoom extends DurableObject {
       for (const item of stale) this.removeVideo(item);
       await this.scheduleCleanup(row.expires);
     } else await this.ctx.storage.setAlarm(row.expires);
+  }
+
+  // A notification can confirm delivery, but never mark a message read.
+  // Only the two members may receive even this limited unread summary.
+  inbox(user,through) {
+    if (!this.exists()) return null;
+    const room = this.db.exec("SELECT creator,partner,lastId,expires FROM room").toArray()[0];
+    if (!room || !user || room.expires <= Date.now()) return null;
+    const sender = user === room.creator ? "guest" : user === room.partner ? "owner" : null;
+    if (!sender) return null;
+    if (through > 0 && through <= room.lastId) {
+      this.ensureReceipts();
+      const changed = this.db.exec(`
+        INSERT INTO receipts (post,state)
+        SELECT p.id,1 FROM posts p LEFT JOIN receipts r ON r.post=p.id
+        WHERE p.author=? AND p.id<=? AND r.post IS NULL`,sender,through);
+      if (changed.rowsWritten) this.notify();
+    }
+    const summary = this.exists("receipts") ?
+      this.db.exec(`SELECT COUNT(*) AS count,MAX(p.id) AS latest,MAX(p.at) AS at FROM posts p
+        LEFT JOIN receipts r ON r.post=p.id WHERE p.author=? AND COALESCE(r.state,0)<2`,sender).one() :
+      this.db.exec("SELECT COUNT(*) AS count,MAX(id) AS latest,MAX(at) AS at FROM posts WHERE author=?",sender).one();
+    return summary.count ? summary : null;
+  }
+
+  ensureReceipts() {
+    this.db.exec("CREATE TABLE IF NOT EXISTS receipts (seq INTEGER PRIMARY KEY AUTOINCREMENT, post INTEGER UNIQUE, state INTEGER)");
   }
 
   async fetch(req) {
@@ -294,6 +341,8 @@ export class LetterRoom extends DurableObject {
     const token = req.headers.get("Authorization")?.replace(/^Bearer /, "");
     if (!validKey(token)) return fail(403);
     const auth = await verifier(token);
+    const codeToken = req.headers.get("X-Code");
+    const codeProof = validKey(codeToken) ? await verifier(codeToken) : null;
     const tab = req.headers.get("X-Tab");
     const digest = tab ? await verifier(tab) : null;
     const now = Date.now();
@@ -309,7 +358,16 @@ export class LetterRoom extends DurableObject {
       if (!grant) return fail(401);
     }
     if (room.reset > now && room.failures >= 8) return fail(429);
-    const side = auth === room.guest ? "guest" : auth === room.owner ? "owner" : null;
+    const access = room.owner && this.exists("access_key") ? this.db.exec("SELECT * FROM access_key").one() : null;
+    // A rotated room requires both the current code proof and the original
+    // participant's link proof. Only the browser can unwrap the content key.
+    if (action === "key") {
+      if (!user || !room.owner) return fail(401);
+      if (room.partner && user !== room.partner && user !== room.creator) return fail(412);
+      if (!access) return reply({wrapped:null});
+      if (auth === access.digest) return reply({wrapped:access.wrapped,salt:access.salt});
+    } else if (access && access.digest !== codeProof) return fail(428);
+    const side = action === "key" ? null : auth === room.guest ? "guest" : auth === room.owner ? "owner" : null;
     if (!side) {
       if (room.reset <= now) this.db.exec("UPDATE room SET failures=1, reset=?", now + 60000);
       else this.db.exec("UPDATE room SET failures=failures+1");
@@ -346,6 +404,20 @@ export class LetterRoom extends DurableObject {
     }
     if (!room.owner) return fail(403);
 
+    if (action === "change-code") {
+      const {wrapped,salt,next} = body;
+      if (!validKey(next) || next === access?.digest ||
+          typeof salt !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(salt) ||
+          typeof wrapped !== "string" || !/^[A-Za-z0-9_-]{123}$/.test(wrapped)) return fail(400);
+      this.db.exec("CREATE TABLE IF NOT EXISTS access_key (id INTEGER PRIMARY KEY,digest TEXT,salt TEXT,wrapped TEXT)");
+      this.db.exec("INSERT OR REPLACE INTO access_key VALUES(1,?,?,?)",next,salt,wrapped);
+      this.db.exec("UPDATE room SET failures=0,reset=0");
+      if (this.exists("grants")) this.db.exec("DELETE FROM grants WHERE kind='socket'");
+      for (const socket of this.ctx.getWebSockets()) {
+        try { socket.close(4002,"Code changed"); } catch { /* Already disconnected */ }
+      }
+      return reply({ok:true});
+    }
     if (action === "watch") {
       if (!validKey(body.ticket)) return fail(400);
       this.grant(body.ticket,"socket",user,side,now + 30000);
@@ -363,6 +435,25 @@ export class LetterRoom extends DurableObject {
     }
     if (action === "storage") return reply({files:this.attachments(),mediaLeft:mediaLeft(room.bytes),mediaCapacity:mediaCeiling});
     if (action === "remove-media") return this.removeMedia(room,body.ids);
+    if (action === "ack") {
+      // Only the receiving side can acknowledge a post. Older devices and
+      // late deliveries must never downgrade an existing read receipt.
+      const {items} = body;
+      if (!Array.isArray(items) || !items.length || items.length > 100 ||
+          items.some(i => !Array.isArray(i) || i.length !== 2 || !Number.isSafeInteger(i[0]) || i[0] < 1 ||
+            ![1,2].includes(i[1]))) return fail(400);
+      this.ensureReceipts();
+      const change = this.db.exec(`
+        INSERT OR REPLACE INTO receipts (post,state)
+        SELECT p.id, MAX(j.value ->> 1)
+        FROM json_each(?) j JOIN posts p ON p.id=(j.value ->> 0)
+        LEFT JOIN receipts r ON r.post=p.id
+        WHERE p.author!=? AND p.kind!='gone' AND (p.duration=0 OR (j.value ->> 1)=1)
+          AND COALESCE(r.state,0)<(j.value ->> 1)
+        GROUP BY p.id`,JSON.stringify(items),side);
+      if (change.rowsWritten) this.notify();
+      return reply({ok:true});
+    }
     if (action === "sync") {
       const {after} = body;
       if (!Number.isSafeInteger(after) || after < 0) return fail(400);
@@ -382,7 +473,14 @@ export class LetterRoom extends DurableObject {
       }
       const gone = !after || body.revision === room.revision ? [] :
         this.db.exec("SELECT id FROM posts WHERE kind='gone' AND id<=?",after).toArray().map(p => p.id);
-      return reply({posts, lastId: room.lastId, revision:room.revision, gone, mediaLeft:mediaLeft(room.bytes)});
+      // Include prior posts whose receipt changed since the last sync, plus
+      // the current page. This also restores ticks after unlocking again.
+      const cursor = Number.isSafeInteger(body.cursor) && body.cursor > 0 ? body.cursor : 0;
+      const receipts = this.exists("receipts") ? this.db.exec(`
+        SELECT r.seq,r.post,r.state FROM receipts r JOIN posts p ON p.id=r.post
+        WHERE (r.seq>? AND p.id<=?) OR (p.id>? AND p.id<=?) ORDER BY r.seq`,
+        cursor,after,after,posts.at(-1)?.id || after).toArray() : [];
+      return reply({posts,receipts, lastId: room.lastId, revision:room.revision, gone, mediaLeft:mediaLeft(room.bytes)});
     }
     if (action === "video-start") return this.startVideo(body.size,side,room,now);
     if (action === "video-put") {
@@ -401,6 +499,7 @@ export class LetterRoom extends DurableObject {
       const post = this.db.exec("SELECT * FROM posts WHERE id=? AND duration>0",body.id).toArray()[0];
       if (!post || post.kind === "gone") return fail(404);
       if (post.author === side) return fail(403);
+      if (this.exists("receipts")) this.db.exec("DELETE FROM receipts WHERE post=?",post.id);
       if (this.exists("replies")) {
         post.replyTo = this.db.exec("SELECT parent FROM replies WHERE post=?",post.id).toArray()[0]?.parent;
         this.db.exec("DELETE FROM replies WHERE post=?",post.id);
@@ -486,6 +585,10 @@ export class Profile extends DurableObject {
         this.db.exec("SELECT 1 FROM shelf LIMIT 1").toArray().length) return false;
     await this.ctx.storage.deleteAll();
     return true;
+  }
+
+  page(offset) {
+    return this.db.exec("SELECT room FROM shelf ORDER BY added DESC,room LIMIT 12 OFFSET ?",offset).toArray().map(i => i.room);
   }
 
   list() {

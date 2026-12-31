@@ -297,3 +297,44 @@ body:has(#thread:not([hidden])) .home-help{display:none}
 #thread-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 2px}
 .bubble footer small{overflow-wrap:anywhere}
 #thread .bubble .reply{flex:none}
+
+/* Returning to a chat */
+#credentials #remember-option{display:flex}
+#change-form label{display:block;margin-top:12px}
+#code-title{margin-top:6px}
+#code-dialog .close{font:26px system-ui}
+.presence-line,.gate-actions{display:flex;flex-wrap:wrap;align-items:center;gap:0 10px}
+.gate-actions,#app-options{text-align:center;justify-content:center}
+.gate-actions button,#app-options summary,#app-create,.return-help,#thread #change-code{
+  color:#a11648;text-decoration:underline;text-underline-offset:3px;cursor:pointer;
+}
+.gate-actions button,#app-options summary,#app-create,.return-help{font-size:16px;line-height:44px;min-height:44px;padding-inline:8px}
+.gate-actions #switch-account{margin:0}
+.return-help{display:block;text-align:center}
+#thread #change-code{font-size:13px;min-height:44px;margin-block:-9px;padding:0 2px}
+#app-options details[open]{margin-bottom:8px}
+#app-options .secondary{margin:8px auto}
+.get-app{display:inline-flex;align-items:center;min-height:44px;padding:0 .65em;color:#a61a4c;font-size:16px;text-underline-offset:.24em}
+.phone .get-app{display:none}
+.utilities{flex-wrap:wrap}
+@media(max-width:480px){
+  .utilities{max-width:100%}
+  .get-app,#library,.utilities .make{font-size:14px;padding-inline:6px}
+  #library::before{display:none}
+  .utilities .make svg{width:16px}
+}
+@media(max-width:370px){
+  .get-app,#library,.utilities .make{font-size:13px;padding-inline:4px}
+  .utilities .make svg{display:none}
+}
+
+.receipt{
+  display:inline-block;vertical-align:-.18em;margin-inline-start:4px;width:21px;height:14px;
+  fill:none;stroke:currentColor;stroke-width:2.1;stroke-linecap:round;stroke-linejoin:round;color:#81566a
+}
+.receipt[data-state="Sent"] path+path{display:none}
+.receipt[data-state="Read"]{color:#e00069}
+
+#connection[data-peer="typing"],#connection[data-peer="recording"]{font-weight:600;color:#bf0b55;line-height:1.25}
+#connection[data-peer="recording"]::before{content:"";display:inline-block;vertical-align:middle;margin-right:4px;background:#ee124f;border-radius:50%;width:8px;height:8px}
+body:not(.phone) .phone-note{display:none}

@@ -18,13 +18,14 @@
   <link rel="icon" href="heart.svg" type="image/svg+xml">
   <link rel="stylesheet" href="love.css?v=7">
   <script defer src="love.js?v=7"></script>
-  <link rel="stylesheet" href="thread.css?v=11">
-  <script defer src="guide.js?v=10"></script>
+  <link rel="stylesheet" href="thread.css?v=12">
+  <script defer src="guide.js?v=12"></script>
   <script defer src="storage.js?v=11"></script>
-  <script defer src="realtime.js?v=10"></script>
+  <script defer src="realtime.js?v=12"></script>
   <script defer src="replies.js?v=11"></script>
-  <script defer src="private.js?v=11"></script>
-  <script defer src="notes.js?v=7"></script>
+  <script defer src="receipts.js?v=12"></script>
+  <script defer src="private.js?v=12"></script>
+  <script defer src="notes.js?v=12"></script>
 </head>
 <body>
 <svg class="templates" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -254,6 +255,7 @@
     Make your own
   </button>
   <a id="library" href="https://love-in-a-pop.joshuaredeem.workers.dev/#chats">My chats</a>
+  <a class="get-app" href="android/">Android app</a>
   </div>
   <p id="announcement" class="sr-only" aria-live="polite"></p>
   <noscript>Turn on JavaScript to open this love letter. ♥</noscript>
@@ -298,7 +300,7 @@
       <p id="hint">Your words will appear below “I love you!”</p>
       <div id="chat-options" hidden>
         <label for="pass">Shared code</label>
-        <input type="password" id="pass" minlength="8" maxlength="100" placeholder="A secret phrase you both know" autocomplete="new-password">
+        <input type="password" id="pass" minlength="8" maxlength="100" placeholder="A secret phrase you both know" autocomplete="off" autocapitalize="none" spellcheck="false">
         <p class="tip">At least 8 characters. Use a different phrase from your password. Tell them separately. There’s no reset.</p>
         <label class="check"><input type="checkbox" id="vanish"> Let them open the letter only once</label>
       </div>
@@ -358,6 +360,8 @@
         <input id="again" type="password" maxlength="128" autocomplete="new-password">
         <p class="tip">Use at least 10 characters. Keep this password private. There’s no email reset.</p>
       </div>
+      <label class="check" id="remember-option" hidden><input type="checkbox" id="remember" checked>Remember my sign-in on this phone</label>
+      <p class="tip phone-note">Remembering your sign-in lets Android check for messages over mobile data or Wi-Fi while the app is closed.</p>
       <p id="login-error" role="status" class="tip"></p>
       <button class="primary" type="submit">Sign in</button>
     </form>
@@ -375,6 +379,7 @@
       <button id="logout" type="button">Sign out</button>
       <button id="remove-profile" type="button" hidden>Delete account</button>
     </div>
+    <a class="return-help" href="help/">How to get back to your chat</a>
     <p id="profile-error" role="status" class="tip"></p>
   </div>
 </dialog>
@@ -404,14 +409,27 @@
       <p role="status" class="tip" id="gate-status"></p>
       <button type="submit" class="primary">Unlock</button>
     </form>
-    <button type="button" id="switch-account">Sign out</button>
+    <div class="gate-actions">
+      <button type="button" id="choose-chat" hidden>My chats</button>
+      <button type="button" id="switch-account">Sign out</button>
+    </div>
+    <div id="app-options" hidden>
+      <details>
+        <summary>Paste an invitation</summary>
+        <label class="sr-only" for="paste-link">Chat invitation link</label>
+        <input type="url" id="paste-link" autocomplete="off" placeholder="Paste your chat link here">
+        <button type="button" id="paste-invite" class="secondary">Open invitation</button>
+      </details>
+      <button type="button" id="app-create">Create an invite</button>
+    </div>
   </div>
 </dialog>
 <section id="thread" aria-labelledby="thread-title" hidden>
   <div class="chat-paper">
     <header>
       <svg viewBox="0 0 100 100" aria-hidden="true"><use href="#red" width="100" height="100"/></svg>
-      <div><h1 id="thread-title" dir="auto">Just us two</h1><small id="connection">Connecting…</small></div>
+      <div><h1 id="thread-title" dir="auto">Just us two</h1><div class="presence-line"><small id="connection" role="status">Connecting…</small>
+        <button id="change-code" type="button" aria-haspopup="dialog">Change code</button></div></div>
       <button type="button" id="storage" aria-haspopup="dialog">Storage</button>
       <button type="button" id="lock" title="Lock and sign out">Lock</button>
       <button type="button" id="end">End chat</button>
@@ -496,6 +514,24 @@
       <button type="button" class="primary" id="remove-files">Remove</button>
     </div>
     <p class="tip" role="status" id="remove-status"></p>
+  </div>
+</dialog>
+<dialog id="code-dialog" aria-labelledby="code-title">
+  <div class="sheet">
+    <button class="close" type="button" aria-label="Close">×</button>
+    <svg class="badge" viewBox="0 0 100 100" aria-hidden="true"><use href="#pink" width="100" height="100"/></svg>
+    <h2 id="code-title">Change code</h2>
+    <p class="intro">Agree on a new code outside this chat first. Both of you will need it to get back in. Your messages stay here.</p>
+    <form id="change-form" autocomplete="off">
+      <label for="current-code">Current shared code</label>
+      <input id="current-code" type="password" maxlength="100" autocomplete="off" required>
+      <label for="new-code">New shared code</label>
+      <input id="new-code" type="password" minlength="8" maxlength="100" autocomplete="off" placeholder="At least 8 characters" required>
+      <label for="repeat-code">Repeat new code</label>
+      <input id="repeat-code" type="password" minlength="8" maxlength="100" autocomplete="off" required>
+      <p id="change-status" class="tip" role="status"></p>
+      <button type="submit" class="primary">Change for both of us</button>
+    </form>
   </div>
 </dialog>
 <dialog id="confirm-end" aria-labelledby="end-title">

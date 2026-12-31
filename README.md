@@ -12,15 +12,25 @@ Tap **Make your own** to pick a letter type. **Help** opens an eight-part guide.
 
 Choose **Copy link**, paste into a private conversation and send. Communicate the code separately. Never share your account password. A link opens the account screen. The first other account with both the right code and the invitation can claim it. The app does not verify a legal identity. After the invitation is claimed, only those two accounts can participate.
 
+## Android
+
+[Get the Android app](https://joshuaroug2083.github.io/love-in-a-pop/android/) or [find your chat again](https://joshuaroug2083.github.io/love-in-a-pop/help/).
+
+Open an invitation, paste one on the first screen, or select **My chats**. Use the same account you used in the browser. On your own phone, choose **Remember my sign-in** to return to your last unlocked chat with just the shared code. Android stores the account login proof, bookmark key and limited inbox information under an Android Keystore key. The app never saves the account password or shared code. **Lock** closes the chat. **Sign out** removes the remembered account and cancels background checks.
+
+Allow notifications for private alerts without message previews. With a remembered sign-in, Android schedules an unread summary check about every 15 minutes on mobile data or Wi-Fi. Data saver, battery limits and force-stopping the app can postpone it. Opening the app requires internet. The APK uses Android System WebView to load the private site. Keep WebView up to date.
+
 ## Use a chat
 
-Sign in through **My chats** to return. The person who created the thread can copy the invite again. Each participant needs the shared code to unlock the thread. There is no email, password reset or code recovery. Sign out with **Lock**. Either participant can choose **End chat** and confirm to remove it from both accounts. An account with no chats can be deleted from **My chats**.
+Sign in through **My chats** to return. The person who created the thread can copy the invite again. Each participant needs the shared code to unlock the thread. There is no email, password reset or code recovery. Choose **Change code** under the other person’s name to change the phrase for both participants. Agree on it outside the chat first. The app checks the old code and asks for the replacement twice. Both people need the new code to reopen the conversation. Either participant can choose **End chat** and confirm to remove it from both accounts. An account with no chats can be deleted from **My chats**.
 
-After you unlock a chat, refreshing it in the same tab asks for the shared code only. The app saves a room-specific sign-in token in session storage for up to 24 hours. It does not save your password, the shared code or decryption keys. **Lock** or **Sign out** clears the remembered sign-in. A fresh tab, expired sign-in or browser that blocks storage may require both steps again.
+In a browser, after you unlock a chat, refreshing it in the same tab asks for the shared code only. The app saves a room-specific sign-in token in session storage for up to 24 hours. It does not save your password, the shared code or decryption keys. **Lock** or **Sign out** clears the remembered sign-in. A fresh tab, expired sign-in or browser that blocks storage may require both steps again.
 
 The creator sees the recipient name they entered. The recipient sees the optional sender name or **Anonymous**. Names are encrypted separately so the chat can keep them after a single-use opening letter disappears. One-time messages still hide the sender label.
 
 **Online** means the other person has this chat visible. **Away** means no visible chat on their side is currently connected. Changes arrive over a private WebSocket and the app checks for updates periodically if it disconnects. Tap **New messages** to return to the latest while reading older posts.
+
+**Typing…** and **Recording voice note…** are temporary activity signals. Drafts and recordings stay local until sent. One tick means sent, two muted ticks mean the other device received the message or a private notification update, and two pink ticks mean the message appeared in the visible chat. This does not confirm playback. View-once posts disappear when opened.
 
 Swipe right or tap **Reply** on a regular message or attachment. Tap the quote in a reply to find the original. View-once messages cannot be quoted. A reply references the original by ID, so removing an attachment removes its preview too.
 
@@ -42,14 +52,20 @@ Choose **View once** before sending to hide the sender label and start a 5, 10, 
 
 GitHub Pages hosts the regular card. Account, chat and single-use flows use a dedicated Cloudflare Worker origin. The browser uses Web Crypto for AES-GCM encryption and PBKDF2 key derivation. It sends authentication proofs, encrypted bookmarks and encrypted message content to the Worker. The service can observe metadata such as session activity, room membership, message types, time, and size. There is no public contact directory. This project has not undergone an independent security review.
 
+Changing a shared code wraps the original room key material with a new locally derived key. The Worker retains the encrypted wrapper, salt and verifier. Existing links and history remain usable with the new code. This cannot revoke content or keys someone already copied. The background endpoint uses account authentication and returns only the ID of each chat with unread posts, the count, the latest ID and time. It can record delivery. Reading a message requires the shared code.
+
 Each room and account uses a SQLite-backed Durable Object. The client encrypts videos in 2 MB parts with a fresh key per video. The key is encrypted inside the post. The Worker checks the exact size of each part and only publishes complete videos. It cleans up abandoned uploads after 30 minutes. Starting another upload from the same side replaces any unfinished one. Expiry and deletion remove app access. Hosting providers may retain infrastructure logs or backups. The app uses rate limits and the platform's quotas still apply.
 
 ## Local development
 
 Use Node.js 22.19 or newer and a compatible Wrangler 4 installation. From the project root, run `node build.mjs`, then `wrangler dev --local --port 8799`. Open [the local editor](http://127.0.0.1:8799/#create). Rebuild after changing browser files.
 
-Run `python tests/letter.py`, `python tests/guide.py`, `python tests/chat.py` and `python tests/video.py` with Playwright and Chromium installed. Add `sender` to the chat test to exercise ending a thread as its creator. Tests use local storage, simulated microphone audio and a generated silent video. The chat test transfers a full 30 MB file between two browser sessions. Run `python tests/video.py --capacity` locally to write about 520 MB of test data, check the media limit and verify text can still be sent. The test removes its temporary chat.
+Run `python tests/mobile.py`, `python tests/letter.py`, `python tests/guide.py`, `python tests/chat.py` and `python tests/video.py` with Playwright and Chromium installed. Add `sender` to the chat test to exercise ending a thread as its creator. Tests use local storage, simulated microphone audio and a generated silent video. The chat test transfers a full 30 MB file between two browser sessions. Run `python tests/video.py --capacity` locally to write about 520 MB of test data, check the media limit and verify text can still be sent. The test removes its temporary chat.
 
 For this deployment, `node build.mjs` and `wrangler deploy` publish the Worker. GitHub Pages publishes the root of `main`. For a fork, configure your own Worker name, rate-limit namespaces, and URLs in the frontend before deploying.
 
 The Fredoka and Pacifico fonts are distributed under the SIL Open Font License. See the [Fredoka](fonts/fredoka-LICENSE.txt) and [Pacifico](fonts/pacifico-LICENSE.txt) licenses.
+
+## Building the Android release
+
+Use JDK 21, Gradle 8.13 and Android SDK 36. Set ANDROID_HOME, then run `gradle -p native assembleRelease`. The unsigned APK appears under `native/build/outputs/apk/release`. Align it with zipalign and sign with apksigner using the original release key kept outside the repository. Increment the version code for upgrades. Verify the signature against `.well-known/assetlinks.json`, test the build, and replace `downloads/Love-in-a-Pop.apk` before publishing. Protect the key and its recovery credentials separately. The public certificate alone cannot sign updates.

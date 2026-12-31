@@ -1,0 +1,119 @@
+package com.loveinapop.app;
+
+import android.app.*;
+import android.app.job.*;
+import android.content.*;
+import org.json.*;
+import java.io.*;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.*;
+import javax.net.ssl.HttpsURLConnection;
+
+// Runs without a WebView or an unlocked chat. Never downloads or displays
+// message bodies, attachments, shared codes, names or invitation links.
+public final class InboxJob extends JobService {
+    static final int ID = 241;
+    static final String OPEN = "com.loveinapop.app.OPEN_INBOX";
+    private static final String CHANNEL = "private-chat";
+    private static final String ORIGIN = "https://love-in-a-pop.joshuaredeem.workers.dev";
+    private final ExecutorService io = Executors.newSingleThreadExecutor();
+    private Future<?> task;
+
+    static void schedule(Context context) {
+        JobScheduler scheduler = context.getSystemService(JobScheduler.class);
+        if (scheduler.getPendingJob(ID) == null) {
+            scheduler.schedule(new JobInfo.Builder(ID, new ComponentName(context, InboxJob.class))
+                    .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                    .setPeriodic(15 * 60 * 1000L).setPersisted(true).build());
+        }
+    }
+
+    static void cancel(Context context) {
+        context.getSystemService(JobScheduler.class).cancel(ID);
+        context.getSystemService(NotificationManager.class).cancel(ID);
+    }
+
+    @Override public boolean onStartJob(JobParameters params) {
+        task = io.submit(() -> {
+            boolean retry = false;
+            try { check(); }
+            catch (Exception offline) { retry = true; }
+            if (!Thread.currentThread().isInterrupted()) jobFinished(params, retry);
+        });
+        return true;
+    }
+
+    @Override public boolean onStopJob(JobParameters params) {
+        if (task != null) task.cancel(true);
+        return true;
+    }
+
+    @Override public void onDestroy() { io.shutdownNow(); super.onDestroy(); }
+
+    private JSONObject request(JSONObject account, int offset, JSONObject delivered) throws Exception {
+        HttpsURLConnection conn = (HttpsURLConnection) new URL(ORIGIN + "/api/inbox").openConnection();
+        try {
+            conn.setConnectTimeout(15000);
+            conn.setReadTimeout(15000);
+            conn.setInstanceFollowRedirects(false);
+            conn.setUseCaches(false);
+            conn.setRequestMethod("POST");
+            conn.setRequestProperty("Origin", ORIGIN);
+            conn.setRequestProperty("Content-Type", "application/json");
+            conn.setRequestProperty("X-User", account.getString("id"));
+            conn.setRequestProperty("X-Login", account.getString("login"));
+            byte[] body = new JSONObject().put("offset",offset).put("delivered",delivered)
+                    .toString().getBytes(StandardCharsets.UTF_8);
+            conn.setDoOutput(true);
+            conn.setFixedLengthStreamingMode(body.length);
+            try (OutputStream out = conn.getOutputStream()) { out.write(body); }
+            if (conn.getResponseCode() != 200) throw new IOException("No inbox");
+            try (BufferedReader input = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+                return new JSONObject(input.readLine());
+            }
+        } finally { conn.disconnect(); }
+    }
+
+    private void check() throws Exception {
+        AccountVault vault = new AccountVault(this);
+        JSONObject account = vault.account();
+        if (!account.has("login")) return;
+        int count = 0;
+        long newest = 0;
+        String room = "";
+        for (int offset = 0; ; offset += 12) {
+            if (Thread.currentThread().isInterrupted()) return;
+            JSONObject result = request(account,offset,null);
+            JSONArray items = result.getJSONArray("items");
+            JSONObject delivered = new JSONObject();
+            for (int i = 0; i < items.length(); ++i) {
+                JSONObject item = items.getJSONObject(i);
+                count += item.getInt("count");
+                if (item.getLong("at") > newest) {
+                    newest = item.getLong("at");
+                    room = item.getString("room");
+                }
+                delivered.put(item.getString("room"),item.getLong("latest"));
+            }
+            if (delivered.length() > 0) request(account,offset,delivered);
+            if (!result.getBoolean("more")) break;
+        }
+        if (Thread.currentThread().isInterrupted()) return;
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        boolean changed = vault.updateInbox(account.getString("id"),room,newest,count);
+        if (count == 0) { manager.cancel(ID); return; }
+        if (!changed || !manager.areNotificationsEnabled()) return;
+        NotificationChannel channel = new NotificationChannel(CHANNEL, "Private messages", NotificationManager.IMPORTANCE_HIGH);
+        channel.setLockscreenVisibility(Notification.VISIBILITY_PRIVATE);
+        manager.createNotificationChannel(channel);
+        PendingIntent open = PendingIntent.getActivity(this,0,
+                new Intent(this, MainActivity.class).setAction(OPEN), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        Notification alert = new Notification.Builder(this,CHANNEL)
+                .setSmallIcon(R.drawable.notice).setColor(0xffdc1654)
+                .setContentTitle("Love in a Pop").setContentText("New messages. Tap to unlock your chat.")
+                .setCategory(Notification.CATEGORY_MESSAGE).setVisibility(Notification.VISIBILITY_PRIVATE)
+                .setAutoCancel(true).setContentIntent(open).build();
+        manager.notify(ID,alert);
+    }
+}

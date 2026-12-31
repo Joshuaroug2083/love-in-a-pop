@@ -37,12 +37,14 @@ const Guide = (() => {
     ]],
     ["Return or end", "Come back later", [
       "Tap Lock when you leave. Sign in to My chats, pick your chat and type the shared code to return.",
-      "Lost the invite? The person who started the chat can tap Copy invite in My chats.",
+      "If you joined an invite, choose Private invitation. The sender can copy the invite again in My chats.",
+      "On Android, remember your sign-in to start with your shared code. Either of you can tap Change code under the name. Agree on the new one first.",
       "Need space? Tap Storage. Pick the files, tap Remove selected, then confirm. They disappear for both of you.",
       "End chat closes it for both of you. Chats also close after thirty days without a new message."
     ]],
     ["Live chat", "Talk in real time", [
-      "Online means the other person has this chat on screen. New messages appear on their own.",
+      "Online means the other person has this chat on screen. You can see when they type or record a voice note.",
+      "One tick means sent. Two ticks mean delivered. Two pink ticks mean read. A view-once message disappears when opened.",
       "Swipe right or tap Reply on a message. Type your answer and send. Tap the quote to find the original.",
       "Tap Sound to mute the alert. Tap Muted to hear it and turn it back on.",
       "Refreshing this tab can remember your sign-in for a day. You still need the shared code. Tap Lock when you leave."

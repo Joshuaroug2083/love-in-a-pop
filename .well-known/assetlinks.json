@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "sha256_cert_fingerprints": [
+        "46:76:B8:56:22:2F:BF:F9:58:89:71:F3:5A:04:D4:70:33:BF:F7:31:D3:8F:D2:E0:C2:71:53:A2:D5:B1:1D:A6"
+      ],
+      "package_name": "com.loveinapop.app"
+    }
+  }
+]

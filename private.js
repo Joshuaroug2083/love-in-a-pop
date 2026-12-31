@@ -26,9 +26,13 @@ const Rooms = (() => {
     const material = await crypto.subtle.deriveBits({
       name:"PBKDF2", salt:decode(salt), hash:"SHA-256", iterations:600000
     },base,512);
+    return materialKeys(material);
+  }
+
+  async function materialKeys(material) {
     const key = await crypto.subtle.importKey("raw",material.slice(0,32),"AES-GCM",false,["encrypt","decrypt"]);
     const auth = await crypto.subtle.importKey("raw",material.slice(32),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
-    return {key, proof:async secret => hex(await crypto.subtle.sign("HMAC",auth,decode(secret)))};
+    return {key, material, proof:async secret => hex(await crypto.subtle.sign("HMAC",auth,decode(secret)))};
   }
 
   async function sealBytes(key, label, data) {
@@ -62,7 +66,7 @@ const Rooms = (() => {
     try { sessionStorage.removeItem(tabKey); } catch { /* Storage disabled */ }
   }
   function readTab(id,type) {
-    if (account || type === "once") return null;
+    if (phone || account || type === "once") return null;
     try {
       const item = JSON.parse(sessionStorage.getItem(tabKey));
       if (item?.id === id && item.type === type && item.until > Date.now() &&
@@ -80,6 +84,135 @@ const Rooms = (() => {
   const accountDialog = $("#account");
   const library = $("#library-dialog");
   const credentials = $("#credentials");
+
+  // The Android app can remember an account. It accepts a strict allowlist of
+  // account fields. Chat codes and room credentials never go over this bridge.
+  const phone = hosted && window.LoveDevice?.postMessage ? window.LoveDevice : null;
+  const startOnPhone = hosted && ["#app","#app-alert"].includes(location.hash);
+  const requests = new Map();
+  let sequence = 0;
+  let remembered = false;
+  let lastRoom;
+  if (phone) {
+    document.body.classList.add("phone");
+    $("#remember-option").hidden = false;
+    phone.onmessage = event => {
+      const response = JSON.parse(event.data);
+      requests.get(response.seq)?.(response);
+    };
+  }
+
+  function device(op, fields = {}) {
+    if (!phone) return Promise.resolve({});
+    return new Promise(resolve => {
+      const seq = ++sequence;
+      const finish = value => {
+        clearTimeout(timeout);
+        requests.delete(seq);
+        resolve(value);
+      };
+      const timeout = setTimeout(() => finish({}),5000);
+      requests.set(seq,finish);
+      try { phone.postMessage(JSON.stringify({op,seq,...fields})); }
+      catch { finish({}); }
+    });
+  }
+
+  async function restoreMobile() {
+    if (!phone) return;
+    const {profile} = await device("read");
+    if (!profile?.id) return;
+    try {
+      const {id,nickname,login,bookmarkKey,last} = profile;
+      const key = await crypto.subtle.importKey("raw",decode(bookmarkKey),"AES-GCM",false,["encrypt","decrypt"]);
+      account = {id,nickname,login,key};
+      lastRoom = location.hash === "#app-alert" && profile.inboxRoom || last;
+      remembered = true;
+      $("#lock").title = "Lock this chat";
+    } catch { await device("clear"); }
+  }
+
+  async function forgetAccount() {
+    clearTab();
+    account = null;
+    remembered = false;
+    lastRoom = null;
+    if (phone && !(await device("clear")).ok) {
+      window.alert("Couldn’t confirm sign-out. Clear the app’s storage in Android Settings before sharing this phone.");
+    }
+  }
+
+  function home() {
+    history.replaceState(null,"",location.pathname + "#app");
+    location.reload();
+  }
+
+  function startApp() {
+    $("#gate-title").textContent = "Love in a Pop";
+    $("#gate-account").textContent = account
+      ? "Choose a chat or paste an invitation to continue."
+      : "First time on this phone? Sign in and choose your chat, or paste an invitation.";
+    $("#switch-account").hidden = !account;
+    $("#gate .close").hidden = true;
+    $("#app-options").hidden = false;
+    $("#choose-chat").hidden = false;
+    unlock.querySelector("button").textContent = "Continue";
+    gate.showModal();
+    gate.addEventListener("cancel", e => { if (!invite) e.preventDefault(); });
+    if (lastRoom) resumeLast();
+  }
+
+  async function resumeLast() {
+    const status = $("#gate-status");
+    status.textContent = "Finding your last chat…";
+    const profile = account;
+    try {
+      const {chats} = await api("list");
+      if (account !== profile || invite || library.open || !gate.open) return;
+      const chat = chats.find(c => c.room === lastRoom);
+      if (chat) {
+        const item = JSON.parse(decoder.decode(await read(profile.key,"bookmark",chat.entry)));
+        if (!invite && gate.open && !library.open) {
+          goToChat("#" + item.type + "=" + [chat.room,item.salt,item.secret].join("."),true);
+        }
+      } else status.textContent = "Your last chat has ended. Choose another chat or start a new one.";
+    } catch (err) {
+      if (err.status === 401) { await forgetAccount(); return home(); }
+      status.textContent = "Couldn’t find your last chat. Check your connection and tap My chats.";
+    }
+  }
+
+  function back() {
+    const dialog = Array.from(document.querySelectorAll("dialog[open]")).at(-1);
+    if (dialog === gate && !invite) return false;
+    if (dialog) {
+      const cancel = dialog.querySelector(".close,#cancel-end,#dismiss");
+      if (cancel) cancel.click();
+      else dialog.close();
+      return true;
+    }
+    if (active || invite || !startOnPhone) { home(); return true; }
+    return false;
+  }
+
+  async function matchesPassword(code) {
+    if (account?.check) return account.check === await hash(code);
+    if (account) return account.login === await (await keys(account.id,code)).proof(account.id);
+    return false;
+  }
+
+  // Existing letters and media stay encrypted under the same content key.
+  // After a code change only the wrapped key and new proof verifier are stored.
+  async function unlockKeys(context,code) {
+    const base = await keys(context.salt,code);
+    if (context.type === "once") return base;
+    const codeToken = await base.proof(context.salt);
+    const info = await api("key",{}, {id:context.id,tab:context.tab,token:codeToken});
+    if (!info.wrapped) return {...base,codeToken};
+    const wrapping = await keys(info.salt,code);
+    const material = await read(wrapping.key,"room-key/" + context.id,info.wrapped);
+    return {...await materialKeys(material),codeToken};
+  }
 
   function switchForm(signup) {
     registering = signup;
@@ -136,6 +269,14 @@ const Rooms = (() => {
       await api(signup ? "register" : "login",{},null,profile);
       if (!accountDialog.open) return;
       clearTab();
+      if (phone) {
+        if ($("#remember").checked) {
+          const bookmarkKey = encode(new Uint8Array(derived.material,0,32));
+          remembered = !!(await device("save",{id,nickname,login:profile.login,bookmarkKey})).ok;
+          if (!remembered) window.alert("Signed in for this session. Couldn’t save your sign-in on this phone.");
+          else $("#lock").title = "Lock this chat";
+        } else await device("clear");
+      }
       account = profile;
       accountDialog.close();
       pending?.();
@@ -150,7 +291,9 @@ const Rooms = (() => {
     return seal(account.key,"bookmark",JSON.stringify({salt,secret,type,title,invitation}));
   }
 
-  function goToChat(hash) {
+  function goToChat(hash,reopen = false) {
+    const initial = !invite && gate.open ? $("#secret").value.trim() : "";
+    if (gate.open) gate.close();
     if (library.open) library.close();
     if ($("#composer").open) $("#composer").close();
     history.replaceState(null,"",location.pathname + hash);
@@ -159,8 +302,10 @@ const Rooms = (() => {
     $(".invalid").hidden = true;
     card.hidden = false;
     card.classList.remove("open");
-    setup(showNote);
+    if (!setup(showNote)) return;
+    invite.reopen = reopen;
     handleClick();
+    if (initial && account && gate.open) enter(initial);
   }
 
   let showNote;
@@ -185,7 +330,7 @@ const Rooms = (() => {
         name.textContent = label;
         date.textContent = new Date(chat.added).toLocaleString([], {month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}) + "  ·  " + chat.room.slice(-5);
         line.append(name,date);
-        line.onclick = () => goToChat("#" + item.type + "=" + [chat.room,item.salt,item.secret].join("."));
+        line.onclick = () => goToChat("#" + item.type + "=" + [chat.room,item.salt,item.secret].join("."),!!phone);
         const row = document.createElement("div");
         row.className = "chat-row";
         row.append(line);
@@ -226,7 +371,11 @@ const Rooms = (() => {
       $("#profile-error").textContent = "End all chats before deleting this account. Refresh and try again.";
     }
   };
-  $("#logout").onclick = () => { clearTab(); account = null; location.replace(location.pathname + "?signedout"); };
+  $("#logout").onclick = async () => {
+    await forgetAccount();
+    if (phone) return home();
+    location.replace(location.pathname + "?signedout");
+  };
   $("#library-dialog .close").onclick = () => library.close();
   $("#library").onclick = e => {
     if (!hosted) return;
@@ -238,6 +387,7 @@ const Rooms = (() => {
     showNote = display;
     $("#new-chat").onclick = () => {
       library.close();
+      if (gate.open) gate.close();
       newChat();
     };
     if (location.hash === "#chats" && hosted) showLibrary();
@@ -257,6 +407,7 @@ const Rooms = (() => {
       headers["X-User"] = profile.id;
       headers["X-Login"] = profile.login;
     }
+    if (room?.codeToken) headers["X-Code"] = room.codeToken;
     if (room) headers.Authorization = "Bearer " + room.token;
     const path = room ? room.id + "/" + action : action;
     let response;
@@ -269,6 +420,7 @@ const Rooms = (() => {
       throw Error("Couldn’t connect. Check your internet and try again.");
     }
     if (!response.ok) {
+      if (response.status === 428) relock(room);
       if (response.status === 507) {
         const {mediaLeft} = await response.json().catch(() => ({}));
         if (Number.isFinite(mediaLeft)) {
@@ -284,6 +436,7 @@ const Rooms = (() => {
         410:"This letter has already been opened or has expired.",
         413:"This file is too large. Choose a smaller file. Videos can be up to 30 MB.",
         422:"The original message is no longer available. Cancel the reply and send again.",
+        428:"The shared code changed. Enter the new code.",
         429:"Too many attempts. Wait a minute, then try again.",
         507:"This chat is full. Tap Storage to remove files, or start a new chat."
       };
@@ -294,7 +447,7 @@ const Rooms = (() => {
 
   async function create(note, once, code) {
     if (!hosted || !window.crypto?.subtle) throw Error("Open the secure editor to make this link.");
-    if (code && account.check === await hash(code)) throw Error("Use a shared code that is different from your own password.");
+    if (code && await matchesPassword(code)) throw Error("Use a shared code that is different from your own password.");
     const salt = encode(randomBytes(32));
     const guest = encode(randomBytes(32));
     const owner = code ? encode(randomBytes(32)) : null;
@@ -394,20 +547,20 @@ const Rooms = (() => {
     if (once) say("Opening…");
     else status.textContent = "Unlocking…";
     try {
-      const k = await keys(context.salt, code);
-      const room = {id:context.id,key:k.key,token:await k.proof(context.secret),after:0,tab:context.tab};
+      const k = await unlockKeys(context,code);
+      const room = {id:context.id,key:k.key,token:await k.proof(context.secret),codeToken:k.codeToken,after:0,tab:context.tab};
       const entry = context.type === "chat" && !context.tab ?
         await bookmark(context.salt,context.secret,"chat","Private invitation") : null;
-      const secret = !once && !context.tab ? hex(randomBytes(32)) : null;
+      const secret = !phone && !once && !context.tab ? hex(randomBytes(32)) : null;
       const data = await api("open",{bookmark:entry,remember:secret ? await hash(secret) : null},room);
-      if (!once && !gate.open) return;
+      if (!once && (!gate.open || invite !== context)) return;
       room.side = data.side;
       room.notified = data.lastId ?? 0;
       room.once = data.once;
       const note = data.intro ? JSON.parse(decoder.decode(await read(k.key,"letter",data.intro))) : null;
       if (data.chat) room.peerName = await peerName(room,data.names,note);
       const alias = secret && data.chat && !data.names && data.once ? await seal(k.key,"peer-name",room.peerName) : null;
-      if (!once && !gate.open) return;
+      if (!once && (!gate.open || invite !== context)) return;
       $("#secret").value = "";
       if (gate.open) gate.close();
       stopConfetti();
@@ -417,7 +570,11 @@ const Rooms = (() => {
       }
       active = room;
       unlocked = true;
-      if (data.chat && (context.tab || room.side === "owner" || !note)) return openThread();
+      if (data.chat && remembered) {
+        lastRoom = room.id;
+        device("last",{id:account.id,room:room.id});
+      }
+      if (data.chat && (context.reopen || context.tab || room.side === "owner" || !note)) return openThread();
       if (!note) return closed("This letter has already been opened.");
       onOpen(note);
       celebrate();
@@ -453,10 +610,16 @@ const Rooms = (() => {
         requireAccount(handleClick);
         return true;
       }
+      $("#gate-title").textContent = "Just us two";
+      $("#app-options").hidden = true;
+      $("#choose-chat").hidden = !account;
+      $("#switch-account").hidden = false;
+      $("#gate .close").hidden = !!phone;
+      unlock.querySelector("button").textContent = "Unlock";
       $("#gate-account").textContent = "Signed in as " + (account || invite.tab).nickname + ". Enter the shared phrase for this chat.";
       $("#gate-status").textContent = "";
       gate.showModal();
-      if (invite.type === "chat" && !Guide.seen()) Guide.welcome(3);
+      if (invite.type === "chat" && !invite.reopen && !Guide.seen()) Guide.welcome(3);
       else $("#secret").focus();
     }
     return true;
@@ -464,13 +627,101 @@ const Rooms = (() => {
 
   $("#gate .close").onclick = () => gate.close();
   $("#switch-account").onclick = () => signOut();
-  gate.addEventListener("close", () => { $("#secret").value = ""; });
+  gate.addEventListener("close", () => { if (!gate.open) $("#secret").value = ""; });
+  $("#choose-chat").onclick = () => {
+    $("#secret").value = "";
+    showLibrary();
+  };
+  $("#app-create").onclick = () => {
+    gate.close();
+    location.assign(location.pathname + "#create-chat");
+  };
+  $("#paste-invite").onclick = () => {
+    const field = $("#paste-link");
+    let link;
+    try { link = new URL(field.value.trim()); } catch {}
+    if (!link || link.origin !== location.origin || link.pathname !== "/" ||
+        !/^#(chat|mine)=[0-9a-f]{64}(\.[\w-]{43}){2}$/.test(link.hash)) {
+      $("#gate-status").textContent = "Paste the complete chat invitation you received.";
+      return;
+    }
+    field.value = "";
+    goToChat(link.hash);
+  };
   unlock.onsubmit = e => {
     e.preventDefault();
     const code = $("#secret").value.trim();
+    if (!invite) {
+      if (code) sound.prime();
+      return showLibrary();
+    }
+    $("#secret").value = "";
     if (code) { sound.prime(); enter(code); }
     else $("#gate-status").textContent = "Please enter your shared code.";
   };
+
+  const changeDialog = $("#code-dialog");
+  const changeForm = $("#change-form");
+  $("#change-code").onclick = () => {
+    $("#change-status").textContent = "";
+    changeDialog.showModal();
+  };
+  $("#code-dialog .close").onclick = () => changeDialog.close();
+  changeDialog.addEventListener("close",() => changeForm.reset());
+  changeForm.onsubmit = async e => {
+    e.preventDefault();
+    const room = active;
+    const before = $("#current-code").value.trim();
+    const after = $("#new-code").value.trim();
+    const status = $("#change-status");
+    if (after.length < 8 || after !== $("#repeat-code").value.trim()) {
+      status.textContent = "Use at least 8 characters and type the same new code twice.";
+      return;
+    }
+    if (before === after) {
+      status.textContent = "Choose a different code.";
+      return;
+    }
+    const submit = changeForm.querySelector("button");
+    submit.disabled = true;
+    changeForm.reset();
+    status.textContent = "Checking the current code…";
+    try {
+      const original = await unlockKeys(invite,before);
+      if (await original.proof(invite.secret) !== room.token) throw Error("Check your current shared code.");
+      if (await matchesPassword(after)) throw Error("Choose a different code from your account password.");
+      const next = await hash(await (await keys(invite.salt,after)).proof(invite.salt));
+      const salt = encode(randomBytes(32));
+      const wrapped = await seal((await keys(salt,after)).key,"room-key/" + room.id,original.material);
+      if (!changeDialog.open || room !== active) return;
+      status.textContent = "Changing the shared code…";
+      await api("change-code",{salt,wrapped,next},room);
+      relock(room);
+    } catch (err) {
+      status.textContent = err.message;
+    } finally {
+      submit.disabled = false;
+    }
+  };
+
+  function relock(room) {
+    if (!room || active !== room) return;
+    if ($("#confirm-end").open) $("#confirm-end").close();
+    if ($("#guide").open) $("#skip").click();
+    dispose();
+    unlocked = false;
+    invite.reopen = true;
+    main.hidden = false;
+    thread.hidden = true;
+    card.classList.remove("open");
+    $("#announcement").textContent = $(".greeting").textContent = $("#name").textContent = $("#signed").textContent = "";
+    $("#address").textContent = "For you";
+    $("#title").textContent = "Just us two";
+    button.querySelector(".label").textContent = "Unlock";
+    button.setAttribute("aria-label","Unlock");
+    handleClick();
+    $("#gate-status").textContent = "The shared code changed. Enter the new code to continue.";
+  }
 
   const stream = $("#stream");
   const send = $("#send");
@@ -498,7 +749,7 @@ const Rooms = (() => {
     if (room !== active) return;
     room.peer = state;
     connection.dataset.peer = state || "";
-    connection.textContent = state === "online" ? "Online" : state === "away" ? "Away" : "Connected";
+    connection.textContent = ({online:"Online",away:"Away",typing:"Typing…",recording:"Recording voice note…"})[state] || "Connected";
   }
 
   function openThread() {
@@ -515,6 +766,7 @@ const Rooms = (() => {
     $("#thread-title").title = active.peerName;
     connection.textContent = active.side === "owner" ? "Your sender link" : "Your invitation";
     const room = active;
+    room.receipts = createReceipts(stream,items => api("ack",{items},room));
     room.updates = watchChat({
       room,
       async ticket() {
@@ -523,6 +775,7 @@ const Rooms = (() => {
         return key;
       },
       changed:() => refresh(room),
+      relock:() => relock(room),
       presence:state => showPresence(room,state),
       incoming:id => incoming(room,id),
       ended:() => { if (room === active) closed(ended); }
@@ -813,9 +1066,11 @@ const Rooms = (() => {
     bubble.append(time);
     replies.decorate(bubble,post,mine,text,time,room.peerName);
     stream.append(bubble);
+    room.receipts.add(bubble,time,post,mine);
   }
 
   function removeBubble(id) {
+    active?.receipts?.forget(id);
     replies.forget(id);
     const bubble = stream.querySelector('[data-post="' + id + '"]');
     if (!bubble) return;
@@ -858,7 +1113,7 @@ const Rooms = (() => {
     room.busy = true;
     let delay = 4000;
     try {
-      const {posts,lastId,gone,revision,mediaLeft} = await api("sync",{after:room.after,revision:room.revision},room);
+      const {posts,lastId,gone,revision,mediaLeft,receipts=[]} = await api("sync",{after:room.after,revision:room.revision,cursor:room.cursor},room);
       if (room !== active) return;
       gone.forEach(removeBubble);
       storagePanel.sync(mediaLeft,gone);
@@ -877,6 +1132,10 @@ const Rooms = (() => {
         addPost(room,post,text);
         room.after = post.id;
         room.removed?.delete(post.id);
+      }
+      for (const {seq,post,state} of receipts) {
+        room.receipts.mark(post,state);
+        room.cursor = seq;
       }
       if (stick || posts.some(p => p.author === room.side)) jumpToLatest();
       else if (posts.some(p => p.kind !== "gone")) jump.hidden = false;
@@ -916,6 +1175,7 @@ const Rooms = (() => {
   }
 
   function discard() {
+    active?.updates?.signal("");
     clearInterval(clock);
     if (recorder) {
       recorder.onstop = null;
@@ -1011,6 +1271,7 @@ const Rooms = (() => {
       capture.onstop = () => {
         mic.getTracks().forEach(t => t.stop());
         if (room !== active || recorder !== capture) return;
+        room.updates?.signal("");
         clearInterval(clock);
         recorder = null;
         try { preview("voice",new Blob(pieces,{type:mimeType.split(";")[0]})); }
@@ -1019,6 +1280,7 @@ const Rooms = (() => {
       };
       capture.onerror = () => { discard(); status.textContent = "Recording stopped. Please try again."; };
       capture.start();
+      room.updates?.signal("recording");
       const start = Date.now();
       const tick = () => {
         const seconds = Math.floor((Date.now()-start)/1000);
@@ -1038,7 +1300,11 @@ const Rooms = (() => {
     }
   };
 
-  input.oninput = controls;
+  input.oninput = () => {
+    controls();
+    active?.updates?.signal(input.value.trim() ? "typing" : "");
+  };
+  input.onblur = () => { if (!recorder) active?.updates?.signal(""); };
   input.onkeydown = e => {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing && !matchMedia("(pointer:coarse)").matches) {
       e.preventDefault();
@@ -1050,6 +1316,7 @@ const Rooms = (() => {
     const room = active;
     if (sending || recorder || preparing || (!attachment && !input.value.trim())) return;
     sending = true;
+    active?.updates?.signal("");
     status.textContent = "Sending…";
     const kind = attachment?.kind || "text";
     const duration = Number(lifetime.value);
@@ -1089,7 +1356,9 @@ const Rooms = (() => {
   };
 
   function dispose() {
+    if (changeDialog.open) changeDialog.close();
     active?.updates?.stop();
+    active?.receipts?.stop();
     replies.clear();
     $("#thread-title").textContent = "Just us two";
     $("#thread-title").removeAttribute("title");
@@ -1119,15 +1388,16 @@ const Rooms = (() => {
       else $("#end-status").textContent = err.message;
     }
   };
-  function signOut() {
+  async function signOut() {
     clearTab();
     const tab = active?.tab || active?.saved;
     if (tab) api("forget",{},{...active,tab}).catch(() => {});
     dispose();
-    account = null;
+    await forgetAccount();
+    if (phone) return home();
     location.reload();
   }
-  $("#lock").onclick = signOut;
+  $("#lock").onclick = () => remembered ? home() : signOut();
   window.addEventListener("pagehide",() => {
     if (invite) closed("Locked.");
     account = null;
@@ -1149,5 +1419,5 @@ const Rooms = (() => {
     resumeChat();
   });
   controls();
-  return {create,setup,enterInvitation,handleClick,service,plain,hosted,local,connect,goToChat,requireAccount,signedIn:() => !!account};
+  return {restoreMobile,startApp,startOnPhone,back,create,setup,enterInvitation,handleClick,service,plain,hosted,local,connect,goToChat,requireAccount,signedIn:() => !!account};
 })();

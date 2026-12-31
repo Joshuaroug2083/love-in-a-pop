@@ -179,6 +179,7 @@
     } else openComposer();
   });
   composer.addEventListener("close", () => {
+    if (!composer.open) pass.value = "";
     if (!composer.open && location.hash === "#create") history.replaceState(null, "", location.pathname + location.search);
   });
   select(".close").addEventListener("click", () => composer.close());
@@ -288,10 +289,15 @@
     }
   });
 
-  Rooms.connect(display,() => {
-    changeMode("chat");
-    editNote();
-    openComposer();
-  });
-  showLetter();
+  async function start() {
+    await Rooms.restoreMobile();
+    Rooms.connect(display,() => {
+      changeMode("chat");
+      editNote();
+      openComposer();
+    });
+    if (Rooms.startOnPhone) Rooms.startApp();
+    else showLetter();
+  }
+  start();
 })();
