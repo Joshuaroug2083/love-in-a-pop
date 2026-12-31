@@ -89,3 +89,18 @@ details p{margin:6px 0 15px}
   .lede,.copy{font-size:18px}
   .copy>p:not([class]){margin-top:10px}
 }
+
+header nav{display:flex;align-items:center;gap:24px}
+.write{padding:9px 0;text-decoration:underline;font-size:17px}
+@media(max-width:520px){
+  header nav{gap:10px}
+  .write,header nav .nav{font-size:14px}
+  header nav .nav{padding-inline:9px}
+  header nav .nav span{display:none}
+}
+@media(max-width:360px){
+  header .wordmark{font-size:17px}
+  header .wordmark img{width:21px}
+  header nav{gap:7px}
+  header nav .nav,.write{font-size:13px}
+}
