@@ -25,6 +25,7 @@ public final class MainActivity extends Activity {
     private static final int FILE = 10, AUDIO = 11;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private AccountVault vault;
+    private AppUpdates updates;
     private FrameLayout root;
     private WebView web;
     private String launch;
@@ -47,6 +48,7 @@ public final class MainActivity extends Activity {
     @Override protected void onCreate(Bundle state) {
         super.onCreate(null);
         vault = new AccountVault(getApplicationContext());
+        updates = new AppUpdates(this);
         root = new FrameLayout(this);
         if (Build.VERSION.SDK_INT >= 35) root.setOnApplyWindowInsetsListener((v, insets) -> {
             android.graphics.Insets edge = insets.getInsets(WindowInsets.Type.systemBars()
@@ -72,6 +74,16 @@ public final class MainActivity extends Activity {
     @Override protected void onStart() {
         super.onStart();
         if (web == null) start();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        updates.resume();
+    }
+
+    @Override protected void onPause() {
+        updates.pause();
+        super.onPause();
     }
 
     private void start() {
@@ -128,6 +140,11 @@ public final class MainActivity extends Activity {
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
                 if (trusted(uri) && "/".equals(uri.getPath())) return false;
+                // Older APKs open this same link on the public download page.
+                if (AppUpdates.LINK.equals(uri.toString())) {
+                    if (request.isForMainFrame() && request.hasGesture() && view == web) updates.check(true);
+                    return true;
+                }
                 if (request.isForMainFrame() && request.hasGesture() && "https".equals(uri.getScheme())) {
                     try { startActivity(new Intent(Intent.ACTION_VIEW, uri)); }
                     catch (android.content.ActivityNotFoundException ignored) { }
@@ -183,6 +200,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onActivityResult(int code, int result, Intent data) {
+        if (updates.onResult(code,result)) return;
         if (code != FILE || picker == null) return;
         Uri uri = result == RESULT_OK && data != null ? data.getData() : null;
         ValueCallback<Uri[]> callback = picker;
@@ -234,6 +252,7 @@ public final class MainActivity extends Activity {
         super.onStop();
     }
     @Override protected void onDestroy() {
+        updates.close();
         closeView();
         io.shutdown();
         super.onDestroy();

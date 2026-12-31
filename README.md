@@ -20,6 +20,8 @@ Open an invitation, paste one on the first screen, or select **My chats**. Use t
 
 Allow notifications for private alerts without message previews. With a remembered sign-in, Firebase Cloud Messaging delivers high-priority alerts when the receiving chat is away. Each alert carries a random installation binding and timestamp. The device checks for unread messages and confirms delivery separately. Android keeps a 15-minute fallback for missed pushes and devices without Google Play services. Data saver, battery limits and force-stopping the app can postpone it. Opening the app requires internet. The APK uses Android System WebView to load the private site. Keep WebView up to date.
 
+Starting with version 1.2, the Android app checks for a newer signed release when it starts. Tap **Update** to download it in the app, then confirm the installation in Android. **Later** snoozes that version for one day. **App updates** on the shared code screen and in **My chats** checks at any time. Users of 1.0 and 1.1 install the updater once from the landing page. Keep the current installation to retain the remembered sign-in.
+
 ## Use a chat
 
 Sign in through **My chats** to return. The person who created the thread can copy the invite again. Each participant needs the shared code to unlock the thread. There is no email, password reset or code recovery. Choose **Change code** under the other person’s name to change the phrase for both participants. Agree on it outside the chat first. The app checks the old code and asks for the replacement twice. Both people need the new code to reopen the conversation. Either participant can choose **End chat** and confirm to remove it from both accounts. An account with no chats can be deleted from **My chats**.
@@ -68,7 +70,19 @@ The Fredoka and Pacifico fonts are distributed under the SIL Open Font License. 
 
 ## Building the Android release
 
-Use JDK 21, Gradle 8.13 and Android SDK 36. Set ANDROID_HOME and set LOVE_FIREBASE_CONFIG to the path of the Android google-services.json for the Firebase project love-in-a-pop-2083. Run `gradle -p native assembleRelease`. The unsigned APK appears under `native/build/outputs/apk/release`. Align it with zipalign and sign with apksigner using the original release key kept outside the repository. Increment the version code for upgrades. Verify the signature against `.well-known/assetlinks.json`, test the build, and replace `downloads/Love-in-a-Pop.apk` before publishing. Protect the key and its recovery credentials separately. The public certificate alone cannot sign updates.
+Use JDK 21, Gradle 8.13 and Android SDK 36. Set ANDROID_HOME and set LOVE_FIREBASE_CONFIG to the path of the Android google-services.json for the Firebase project love-in-a-pop-2083. Run `gradle -p native assembleRelease`. The unsigned APK appears under `native/build/outputs/apk/release`. Align it with zipalign and sign with apksigner using the original release key kept outside the repository. Increment versionCode and versionName in native/build.gradle before each new release. After signing, run the following from the repository root in PowerShell.
+
+```powershell
+./native/Prepare-Release.ps1 -Apk 'path/to/signed.apk'
+./native/Prepare-Release.ps1 -Check
+python tests/pages.py
+```
+
+The script verifies the signing certificate against `.well-known/assetlinks.json`, checks the package and version, and writes the download, manifest and landing page versions. Commit `downloads/Love-in-a-Pop.apk`, `downloads/latest.json`, `index.html`, `android/index.html` and the corresponding sources together. GitHub Pages serves this release from main. For a web-only change, deploy the Worker as usual. No new APK is needed.
+
+The Android updater reads only the fixed GitHub Pages release path. It checks byte count, SHA-256, package name, increasing version code and equality with the installed signing certificate before sharing a private cached file with the system installer. A mismatched CDN response is rejected and can be retried later.
+
+Protect the key and its recovery credentials separately. The public certificate alone cannot sign updates.
 
 ## Push notifications
 

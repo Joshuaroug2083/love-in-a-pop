@@ -1,4 +1,4 @@
-import sys,base64,json,threading
+import sys,base64,json,threading,hashlib
 from pathlib import Path
 from functools import partial
 from http.server import SimpleHTTPRequestHandler,ThreadingHTTPServer
@@ -23,6 +23,21 @@ with sync_playwright() as pw:
         if w==390: p.screenshot(path='tests/screenshots/pages-root.png')
         p.close()
     p=b.new_page()
+    p.goto(site)
+    manifest=p.request.get(site+'downloads/latest.json')
+    assert manifest.status==200
+    release=manifest.json()
+    assert release['package']=='com.loveinapop.app' and release['versionCode']>=3
+    for suffix in ('','android/'):
+        p.goto(site+suffix)
+        link=p.locator('a.primary').get_attribute('href')
+        assert link.endswith('/downloads/Love-in-a-Pop.apk?v='+release['versionName'])
+        expect(p.locator('.fine')).to_contain_text(release['versionName'])
+    response=p.request.get(site+'downloads/Love-in-a-Pop.apk?v='+release['versionName'])
+    assert response.status==200
+    apk=response.body()
+    assert len(apk)==release['bytes'] and hashlib.sha256(apk).hexdigest()==release['sha256']
+    print('Update feed and both landing pages match the published APK',flush=True)
     p.goto(site)
     p.locator('.write').click()
     expect(p.locator('#composer')).to_be_visible()
