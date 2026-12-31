@@ -181,6 +181,11 @@ const Rooms = (() => {
     };
   }
 
+  if (!phone && hosted) {
+    $("#remember-option").hidden = false;
+    $("#remember-option").lastChild.textContent = "Remember my sign-in on this browser";
+    $("#browser-warning").hidden = false;
+  }
   function device(op, fields = {}, limit = op === "read" ? 10000 : 5000) {
     if (!phone) return Promise.resolve({});
     return new Promise(resolve => {
@@ -198,8 +203,25 @@ const Rooms = (() => {
     });
   }
 
+  async function profileFor({id,nickname,login,bookmarkKey}) {
+    const raw = decode(bookmarkKey);
+    if (raw.length !== 32) throw Error("Couldn’t restore account.");
+    const key = await crypto.subtle.importKey("raw",raw,"AES-GCM",false,["encrypt","decrypt"]);
+    return {id,nickname,login,key,bookmarkKey,nameSeed:await nameSeed(raw)};
+  }
   async function restoreMobile() {
-    if (!phone) return;
+    if (!phone) {
+      if (!hosted || /^#(?:once=|note=)/.test(location.hash)) return;
+      try {
+        const saved = await BrowserLogin.read();
+        if (saved) {
+          account = await profileFor(saved);
+          remembered = true;
+          clearTab();
+        }
+      } catch { /* Private browsing can disable storage. */ }
+      return;
+    }
     let response = await device("read");
     if (response.ok !== true && !response.profile) {
       response = await device("read",{},1800);
@@ -220,15 +242,14 @@ const Rooms = (() => {
     else if (!nativeUpdates) await offerUpgrade();
     if (!profile?.id) return;
     try {
-      const {id,nickname,login,bookmarkKey,last} = profile;
-      const key = await crypto.subtle.importKey("raw",decode(bookmarkKey),"AES-GCM",false,["encrypt","decrypt"]);
-      account = {id,nickname,login,key,nameSeed:await nameSeed(decode(bookmarkKey))};
-      lastRoom = location.hash === "#app-alert" && profile.inboxRoom || last;
+      account = await profileFor(profile);
+      lastRoom = location.hash === "#app-alert" && profile.inboxRoom || profile.last;
       remembered = true;
     } catch { restoreIssue = true; }
   }
 
   async function forgetAccount() {
+    const clearBrowser = !phone && remembered;
     clearUnlocks();
     stopLibrary();
     lookup++;
@@ -236,6 +257,12 @@ const Rooms = (() => {
     account = null;
     remembered = false;
     lastRoom = null;
+    if (clearBrowser) {
+      try {
+        await BrowserLogin.clear();
+        try { localStorage.setItem("love-in-a-pop.signed-out",String(Date.now())); } catch {}
+      } catch { window.alert("Couldn’t clear the saved sign-in. Clear site data before sharing this device."); }
+    }
     if (phone && !(await device("clear")).ok) {
       window.alert(desktop ? "Couldn’t confirm sign-out. Try again before sharing this PC." :
         "Couldn’t confirm sign-out. Clear the app’s storage in Android Settings before sharing this phone.");
@@ -330,6 +357,7 @@ const Rooms = (() => {
       else dialog.close();
       return true;
     }
+    if (!$("#expressions").hidden) { expressions.close(); return true; }
     if (active && !thread.hidden && account) { $("#back-chats").click(); return true; }
     if (active || invite || !startOnPhone) { home(); return true; }
     return false;
@@ -362,6 +390,7 @@ const Rooms = (() => {
     $("#again").required = signup;
     $("#password").autocomplete = signup ? "new-password" : "current-password";
     $("#login-error").textContent = "";
+    $("#forgot-password").hidden = signup;
     $("#credentials button").textContent = signup ? "Create account" : "Sign in";
   }
 
@@ -411,18 +440,25 @@ const Rooms = (() => {
     try {
       const id = await hash("love-profile-v1/" + nickname);
       const derived = await keys(id,password);
-      const profile = {id,nickname,key:derived.key,login:await derived.proof(id),check:await hash(password.trim())};
-      profile.nameSeed = await nameSeed(derived.material.slice(0,32));
-      await api(signup ? "register" : "login",{},null,profile);
+      const login = await derived.proof(id);
+      const {wrapped} = await api(signup ? "register" : "login",{},null,{id,login});
+      const raw = wrapped ? await read(derived.key,"account/"+id,wrapped) : derived.material.slice(0,32);
+      const bookmarkKey = encode(new Uint8Array(raw));
+      const profile = await profileFor({id,nickname,login,bookmarkKey});
+      profile.check = await hash(password.trim());
       if (!accountDialog.open) return;
       clearTab();
       if (phone) {
         if ($("#remember").checked) {
-          const bookmarkKey = encode(new Uint8Array(derived.material,0,32));
           remembered = !!(await device("save",{id,nickname,login:profile.login,bookmarkKey})).ok;
           if (!remembered) window.alert("Signed in for this session. Couldn’t save your sign-in on this device.");
         } else await device("clear");
-      }
+      } else if ($("#remember").checked) {
+        try {
+          await BrowserLogin.save({id,nickname,login,bookmarkKey});
+          remembered = true;
+        } catch { window.alert("Signed in for this tab. This browser couldn’t remember your sign-in."); }
+      } else await BrowserLogin.clear().catch(()=>{});
       if (profile.id !== invite?.tab?.user) clearUnlocks();
       account = profile;
       // A reloaded browser tab can only unlock its original chat. Do not
@@ -446,6 +482,92 @@ const Rooms = (() => {
     } finally {
       controls.forEach(el => el.disabled = false);
     }
+  };
+
+  const recovery = $("#recovery"), recoveryStatus = $("#recovery-status");
+  const resetForm = $("#reset-form");
+  function showRecovery(reset) {
+    resetForm.reset();
+    $("#recovery-title").textContent = reset ? "Reset password" : "Recovery key";
+    $("#key-setup").hidden = reset;
+    resetForm.hidden = !reset;
+    $("#reset-name").value = reset ? $("#alias").value : "";
+    $("#new-key").hidden = true;
+    $("#make-key").hidden = false;
+    recoveryStatus.textContent = "";
+    recovery.showModal();
+  }
+  $("#manage-key").onclick = () => showRecovery(false);
+  $("#forgot-password").onclick = () => showRecovery(true);
+  $("#recovery .close").onclick = () => recovery.close();
+  recovery.onclose = () => {
+    resetForm.reset();
+    $("#recovery-output").value = "";
+    recoveryStatus.textContent = "";
+  };
+  $("#make-key").onclick = async () => {
+    if (!account || !window.confirm("Create a new recovery key? This will replace any previous key. Save the new one before closing.")) return;
+    const profile = account;
+    const value = hex(randomBytes(16));
+    const button = $("#make-key");
+    button.disabled = true;
+    recoveryStatus.textContent = "Creating your key…";
+    try {
+      const backup = await keys(profile.id,"recovery-v1/"+value);
+      const proof = await backup.proof(profile.id);
+      const wrapped = await seal(backup.key,"recover/"+profile.id,decode(profile.bookmarkKey));
+      if (!recovery.open || account !== profile) return;
+      await api("save-recovery",{proof,wrapped},null,profile);
+      if (!recovery.open || account !== profile) return;
+      $("#recovery-output").value = value.match(/.{4}/g).join("-").toUpperCase();
+      $("#new-key").hidden = false;
+      button.hidden = true;
+      recoveryStatus.textContent = "This key works once. Save it before closing.";
+    } catch (err) { recoveryStatus.textContent = err.message; }
+    finally { button.disabled = false; }
+  };
+  $("#copy-key").onclick = async () => {
+    try { await copyText($("#recovery-output").value,recovery); recoveryStatus.textContent = "Copied. Store it privately."; }
+    catch { $("#recovery-output").select(); recoveryStatus.textContent = "Select the key and copy it."; }
+  };
+  resetForm.onsubmit = async e => {
+    e.preventDefault();
+    const nickname = $("#reset-name").value.trim().toLowerCase();
+    const value = $("#reset-key").value.replace(/[-\s]/g,"").toLowerCase();
+    const password = $("#reset-pass").value;
+    if (!/^[a-z0-9_.-]{3,24}$/.test(nickname) || !/^[a-f0-9]{32}$/.test(value)) {
+      recoveryStatus.textContent = "Check the username and enter the full recovery key.";
+      return;
+    }
+    if (password.trim().length < 10 || password !== $("#repeat-reset").value) {
+      recoveryStatus.textContent = "Use at least 10 characters and enter the same password twice.";
+      return;
+    }
+    const button = resetForm.querySelector("button");
+    button.disabled = true;
+    recoveryStatus.textContent = "Checking your recovery key…";
+    try {
+      const id = await hash("love-profile-v1/"+nickname);
+      const backup = await keys(id,"recovery-v1/"+value);
+      const proof = {id,login:await backup.proof(id)};
+      const box = await api("recover",{},null,proof);
+      const raw = await read(backup.key,"recover/"+id,box.wrapped);
+      const derived = await keys(id,password);
+      const next = await derived.proof(id);
+      const wrapped = await seal(derived.key,"account/"+id,new Uint8Array(raw));
+      if (!recovery.open) return;
+      await api("reset-password",{next,wrapped},null,proof);
+      clearUnlocks();
+      clearTab();
+      recovery.close();
+      switchForm(false);
+      $("#alias").value = nickname;
+      $("#password").value = "";
+      $("#login-error").textContent = "Password reset. Sign in, then create a new recovery key in My chats.";
+      $("#password").focus();
+    } catch (err) {
+      recoveryStatus.textContent = err.status === 401 ? "Check your username and recovery key. Use a different password and an unused key." : err.message;
+    } finally { button.disabled = false; }
   };
 
   async function bookmark(salt,secret,type,title,invitation) {
@@ -821,12 +943,22 @@ const Rooms = (() => {
     try {
       response = await fetch("/api/" + path, {
         method:"POST",headers,body:binary ? data.part : JSON.stringify(data),cache:"no-store",
-        credentials:"omit",redirect:"error",keepalive:action === "forget" || action === "shelf-name",signal:AbortSignal.timeout(binary || action === "video-get" ? 120000 : 30000)
+        credentials:"omit",redirect:"error",keepalive:action === "forget" || action === "shelf-name" || action === "ack",signal:AbortSignal.timeout(binary || action === "video-get" ? 120000 : 30000)
       });
     } catch {
       throw Error("Couldn’t connect. Check your internet and try again.");
     }
     if (!response.ok) {
+      if (response.status === 401 && profile && profile === account && !room?.tab &&
+          (await response.json().catch(()=>null))?.changed && profile === account) {
+        // Only a confirmed reset can expire a remembered device. A transient
+        // authentication failure or connection problem keeps its sign-in.
+        cancelUnlock();
+        dispose();
+        await forgetAccount();
+        home(true);
+        throw Error("Password changed. Sign in with the new password.");
+      }
       if (response.status === 428) relock(room);
       if (response.status === 507) {
         const {mediaLeft} = await response.json().catch(() => ({}));
@@ -999,6 +1131,9 @@ const Rooms = (() => {
             context.displayName = item.peer;
             history.replaceState(null,"",location.pathname+"#mine="+[context.id,item.salt,item.secret].join("."));
             $("#gate-title").textContent = item.peer || "Your chat";
+          } else if (item.type === "chat" && item.salt === context.salt && item.secret === context.secret) {
+            context.reopen = true;
+            context.savedName = item.originalPeer;
           }
         }
         context.checked = true;
@@ -1010,7 +1145,7 @@ const Rooms = (() => {
       const room = {id:context.id,key:k.key,token,codeToken:k.codeToken,after:0,tab:context.tab};
       const entry = !cached && context.type === "chat" && !context.tab ?
         await bookmark(context.salt,context.secret,"chat","Private invitation") : null;
-      const secret = !phone && !once && !context.tab ? hex(randomBytes(32)) : null;
+      const secret = !phone && !remembered && !once && !context.tab ? hex(randomBytes(32)) : null;
       const remember = secret ? await hash(secret) : null;
       if (!current()) return;
       // Validate membership, expiry and the current code on every switch.
@@ -1056,7 +1191,7 @@ const Rooms = (() => {
           salt:context.salt,link:context.secret,key:room.key,token:room.token,codeToken:room.codeToken});
         updateLocks();
       }
-      if (data.chat && remembered) {
+      if (data.chat && phone && remembered) {
         lastRoom = room.id;
         device("last",{id:account.id,room:room.id});
       }
@@ -1438,7 +1573,8 @@ const Rooms = (() => {
     $("#thread-title").title = active.peerName;
     connection.textContent = active.side === "owner" ? "Your sender link" : "Your invitation";
     const room = active;
-    room.receipts = createReceipts(stream,items => api("ack",{items},room));
+    const profile = account;
+    room.receipts = createReceipts(stream,items => api("ack",{items},room,profile));
     room.updates = watchChat({
       room,
       async ticket() {
@@ -1654,7 +1790,7 @@ const Rooms = (() => {
     const text = document.createElement("p");
     text.dir = "auto";
     text.className = "media-caption";
-    text.textContent = value;
+    linkMessage(text,value);
     parent.append(text);
   }
 
@@ -1737,6 +1873,7 @@ const Rooms = (() => {
     menu.onclick = () => {
       selectedPost = {room:active,bubble,id:post.id,version:Number(bubble.dataset.edit || 0)};
       $("#post-heading").textContent = "Message";
+      $("#post-copy").hidden = !!post.duration || !bubble.querySelector(".post-text p,.media-caption");
       $("#post-edit").hidden = !mine || !!post.duration || post.kind !== "text" || !bubble.querySelector(".post-text p");
       $("#post-remove").hidden = !mine;
       $("#post-reply").hidden = !!post.duration;
@@ -1746,7 +1883,7 @@ const Rooms = (() => {
       actions.showModal();
     };
     bubble.oncontextmenu = e => {
-      if (e.target.closest("audio,video") || window.getSelection()?.toString()) return;
+      if (e.target.closest("audio,video,a") || window.getSelection()?.toString()) return;
       e.preventDefault();
       menu.click();
     };
@@ -1764,6 +1901,30 @@ const Rooms = (() => {
     actions.close();
     replies.start(id);
   };
+  $("#post-copy").onclick = async () => {
+    const selected = selectedPost;
+    const text = selected?.bubble.querySelector(".post-text p,.media-caption")?.textContent;
+    if (!text || $("#post-copy").hidden) return;
+    try {
+      await copyText(text,actions);
+      if (selected !== selectedPost) return;
+      actions.close();
+      status.textContent = "Copied";
+      setTimeout(() => { if (status.textContent === "Copied") status.textContent = ""; },1600);
+    } catch { actionError.textContent = "Couldn’t copy. Check clipboard permissions."; }
+  };
+  async function copyText(text,parent) {
+    try { await navigator.clipboard.writeText(text); return; } catch {}
+    const field = document.createElement("textarea");
+    field.readOnly = true;
+    field.value = text;
+    parent.append(field);
+    try {
+      field.select();
+      field.setSelectionRange(0,text.length);
+      if (!document.execCommand("copy")) throw Error("Clipboard unavailable");
+    } finally { field.remove(); }
+  }
   for (const [button,mode,title,hint] of [
     ["#post-edit","edit","Edit message","Both of you will see the updated message and an Edited label."],
     ["#post-hide","me","Delete for me","This removes it from your chat on all your devices. The other person keeps their copy."],
@@ -1975,6 +2136,7 @@ const Rooms = (() => {
       }
       if (stick || posts.some(p => p.author === room.side)) jumpToLatest();
       else if (posts.some(p => p.kind !== "gone")) jump.hidden = false;
+      room.receipts.checkVisible();
       showPresence(room,room.updates.live ? room.peer : null);
       // Keep polling as a fallback if WebSockets are unavailable or silently drop.
       delay = room.after < lastId || edits.length >= 25 ? 30 : room.updates.live ? 30000 : 3000;
@@ -2103,7 +2265,10 @@ const Rooms = (() => {
       try {
         preview("voice",blob,detail);
         controls();
-        if (autoSend) send.requestSubmit();
+        if (autoSend) {
+          if (send.requestSubmit) send.requestSubmit();
+          else $("#send-now").click();
+        }
       } catch (err) { discard(); status.textContent = err.message; }
     }
   });
@@ -2219,7 +2384,7 @@ const Rooms = (() => {
   function lockAll() {
     clearUnlocks();
     cancelUnlock();
-    if (phone || remembered) return home(true);
+    if (phone && remembered) return home(true);
     if (!account) return signOut();
     if (library.open) library.close();
     if (gate.open) gate.close();
@@ -2227,6 +2392,14 @@ const Rooms = (() => {
     startApp(false);
   }
   $("#lock").onclick = $("#lock-inbox").onclick = $("#lock-gate").onclick = lockAll;
+  window.addEventListener("storage",e => {
+    if (!phone && e.key === "love-in-a-pop.signed-out" && account) {
+      clearUnlocks();
+      clearTab();
+      location.replace(location.pathname+"#app");
+      location.reload();
+    }
+  });
   window.addEventListener("pagehide",() => {
     clearUnlocks();
     cancelUnlock();

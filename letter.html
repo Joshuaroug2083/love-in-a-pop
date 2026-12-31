@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-windows-version="1.0.2">
+<html lang="en" data-windows-version="1.0.3">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -18,17 +18,18 @@
   <link rel="icon" href="heart.svg" type="image/svg+xml">
   <link rel="stylesheet" href="love.css?v=7">
   <script defer src="love.js?v=7"></script>
-  <link rel="stylesheet" href="thread.css?v=25">
-  <script defer src="voice.js?v=1"></script>
-  <script defer src="expressions.js?v=2"></script>
+  <link rel="stylesheet" href="thread.css?v=27">
+  <script defer src="voice.js?v=2"></script>
+  <script defer src="expressions.js?v=4"></script>
   <script defer src="writing.js?v=2"></script>
-  <script defer src="guide.js?v=20"></script>
+  <script defer src="guide.js?v=22"></script>
   <script defer src="storage.js?v=11"></script>
   <script defer src="realtime.js?v=16"></script>
-  <script defer src="replies.js?v=14"></script>
-  <script defer src="receipts.js?v=12"></script>
-  <script defer src="private.js?v=25"></script>
-  <script defer src="notes.js?v=13"></script>
+  <script defer src="replies.js?v=15"></script>
+  <script defer src="receipts.js?v=13"></script>
+  <script defer src="browser-login.js?v=1"></script>
+  <script defer src="private.js?v=27"></script>
+  <script defer src="notes.js?v=14"></script>
 </head>
 <body>
 <svg class="templates" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -367,9 +368,40 @@
       </div>
       <label class="check" id="remember-option" hidden><input type="checkbox" id="remember" checked>Remember my sign-in on this phone</label>
       <p class="tip phone-note">Allow notifications for private message alerts when the app is closed. Sign out to stop alerts on this phone.</p>
+      <p id="browser-warning" class="tip" hidden>Turn this off on a shared device. A remembered sign-in can see your chat list.</p>
       <p id="login-error" role="status" class="tip"></p>
       <button class="primary" type="submit">Sign in</button>
     </form>
+    <button type="button" id="forgot-password">Forgot password?</button>
+  </div>
+</dialog>
+<dialog id="recovery" aria-labelledby="recovery-title">
+  <div class="sheet">
+    <button class="close" type="button" aria-label="Close">×</button>
+    <h2 id="recovery-title">Recovery key</h2>
+    <div id="key-setup">
+      <p class="intro">Keep this key somewhere private so you can reset your password. Anyone with your username and key can change it.</p>
+      <p class="tip">Creating a key replaces your previous one. Save it in a password manager. You’ll still need your shared chat codes.</p>
+      <button id="make-key" type="button" class="primary">Create recovery key</button>
+      <div id="new-key" hidden>
+        <label for="recovery-output">Save this key now</label>
+        <textarea id="recovery-output" readonly rows="2" spellcheck="false" autocomplete="off"></textarea>
+        <button id="copy-key" type="button" class="secondary">Copy recovery key</button>
+      </div>
+    </div>
+    <form id="reset-form" hidden>
+      <p class="intro">Use your private recovery key. If you’re signed in elsewhere, open My chats → Recovery key on that device.</p>
+      <label for="reset-name">Username</label>
+      <input id="reset-name" autocomplete="username" autocapitalize="none" required maxlength="24">
+      <label for="reset-key">Recovery key</label>
+      <input type="password" id="reset-key" autocomplete="off" required maxlength="60" placeholder="Paste your saved key">
+      <label for="reset-pass">New password</label>
+      <input type="password" id="reset-pass" required minlength="10" maxlength="128" autocomplete="new-password" placeholder="At least 10 characters">
+      <label for="repeat-reset">Repeat new password</label>
+      <input type="password" id="repeat-reset" required minlength="10" maxlength="128" autocomplete="new-password">
+      <button type="submit" class="primary">Reset password</button>
+    </form>
+    <p id="recovery-status" class="tip" role="status"></p>
   </div>
 </dialog>
 <dialog id="library-dialog" aria-labelledby="library-title">
@@ -408,6 +440,7 @@
     </div>
     <div class="options">
       <button type="button" data-guide="6" class="help">Help</button>
+      <button type="button" id="manage-key">Recovery key</button>
       <a class="app-updates" href="https://joshuaroug2083.github.io/love-in-a-pop/android/?from=app">App updates</a>
       <button id="logout" type="button">Sign out</button>
     </div>
@@ -460,23 +493,13 @@
     </div>
   </div>
 </dialog>
-<dialog id="expressions" aria-labelledby="expressions-title">
-  <div class="sheet">
-    <button type="button" class="close" aria-label="Close emoji and sticker picker">×</button>
-    <h2 id="expressions-title">Emoji &amp; stickers</h2>
-    <div id="expressions-tabs" role="group" aria-label="Choose a pack"></div>
-    <div id="expressions-grid"></div>
-    <p id="expressions-hint" class="tip" role="status" dir="auto"></p>
-    <button type="button" id="expressions-done" class="secondary">Done</button>
-    <p class="art-credit">OpenMoji · CC BY-SA 4.0 &amp; Twemoji · CC BY 4.0<br>Kisses · CC0 &amp; public domain</p>
-  </div>
-</dialog>
 <dialog id="post-actions" aria-labelledby="post-heading">
   <div class="sheet">
     <button type="button" class="close" aria-label="Close message options">×</button>
     <h2 id="post-heading">Message</h2>
     <div id="post-menu">
       <button type="button" class="secondary" id="post-reply">Reply</button>
+      <button type="button" class="secondary" id="post-copy">Copy</button>
       <button type="button" class="secondary" id="post-edit">Edit</button>
       <button type="button" class="secondary" id="post-hide">Delete for me</button>
       <button type="button" class="secondary" id="post-remove">Delete for everyone</button>
@@ -616,7 +639,7 @@
           <svg viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M9 22h6"/></svg>
           <span>Voice</span>
         </button>
-        <button type="button" id="open-expressions" title="Emoji and stickers" aria-label="Emoji and stickers" aria-haspopup="dialog">
+        <button type="button" id="open-expressions" title="Emoji and stickers" aria-label="Emoji and stickers" aria-controls="expressions" aria-expanded="false">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M8 14q4 6 8 0M8.5 9v1m7-1v1"/></svg><span>Emoji</span>
         </button>
         <textarea id="say" aria-label="Message" placeholder="Message" maxlength="2000" rows="1" dir="auto"></textarea>
@@ -625,6 +648,15 @@
         </button>
       </form>
     </div>
+    <section id="expressions" aria-label="Emoji and stickers" hidden>
+      <div class="pack-picker">
+        <div id="expressions-tabs" role="group" aria-label="Choose a pack"></div>
+        <button type="button" class="close" aria-label="Close emoji and sticker picker">×</button>
+      </div>
+      <div id="expressions-grid"></div>
+      <p id="expressions-hint" class="tip" role="status" dir="auto"></p>
+      <p class="art-credit">OpenMoji · CC BY-SA 4.0 &amp; Twemoji · CC BY 4.0<br>Kisses · CC0 &amp; public domain</p>
+    </section>
   </div>
 </section>
 <template id="voice-controls">

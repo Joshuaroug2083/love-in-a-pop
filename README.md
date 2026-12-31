@@ -14,7 +14,7 @@ Choose **Copy link**, paste into a private conversation and send. Communicate th
 
 ## Windows
 
-[Download Love in a Pop for Windows](https://joshuaroug2083.github.io/love-in-a-pop/downloads/Love-in-a-Pop.msi?v=1.0.2) · [Open in a browser](https://love-in-a-pop.joshuaredeem.workers.dev/#app)
+[Download Love in a Pop for Windows](https://joshuaroug2083.github.io/love-in-a-pop/downloads/Love-in-a-Pop.msi?v=1.0.3) · [Open in a browser](https://love-in-a-pop.joshuaredeem.workers.dev/#app)
 
 Open the MSI on Windows 10 or 11 x64 with .NET Framework 4.8 and WebView2 Runtime. It installs for the current user and adds desktop and Start menu shortcuts. The MSI is unsigned. Open the pink heart, choose **My chats** and sign in with your Android username and password. Use the same shared code. For a new chat, choose **Paste an invitation** and press Ctrl+V. In a chat, Enter sends and Shift+Enter adds a line.
 
@@ -46,7 +46,7 @@ Enter each chat’s code once. Use the back arrow to return to the inbox and tap
 
 Only the current document holds the short-lived unlocks in memory. Each is tied to the account, chat and participant link. Every switch calls the service to verify membership, expiry and code validity before showing any messages. A changed code requires a fresh unlock for that chat. A browser refresh can retain a limited sign-in for one chat, which still requires its code.
 
-Choose **＋ New chat** from the code screen, **My chats** or the three-dot menu to invite another person using the same account. Each invitation has its own link, code and separate message history. Use **Open my chat** immediately. **Waiting to join** means the second account has yet to unlock the invite. **Joined** confirms it has connected. If you open the link you sent, a matching bookmark takes you to your side. A browser tab restored after refresh can reopen only that chat until you sign in again.
+Choose **＋ New chat** from the code screen, **My chats** or the three-dot menu to invite another person using the same account. Each invitation has its own link, code and separate message history. Use **Open my chat** immediately. **Waiting to join** means the second account has yet to unlock the invite. **Joined** confirms it has connected. If you open the link you sent, a matching bookmark takes you to your side. Without a remembered sign-in, a refreshed browser tab can reopen only that chat until you sign in again.
 
 ## Chat settings
 
@@ -58,9 +58,15 @@ Typing taps run locally from the presence indicator. Switch them off in Chat set
 
 ## Use a chat
 
-Sign in through **My chats** to return. The creator can copy the invite again until the second account joins. Each participant needs the shared code to unlock the thread. There is no email, password reset or code recovery. Choose **Change code** in the three-dot menu to change the phrase for both participants. Agree on it outside the chat first. The app checks the old code and asks for the replacement twice. Both people need the new code to reopen the conversation. Either participant can choose **End chat** and confirm to remove it from both accounts. An account with no chats can be deleted from **My chats**.
+Sign in through **My chats** to return. The creator can copy the invite again until the second account joins. Each participant needs the shared code to unlock the thread. A lost shared code can only be supplied by the other participant. Choose **Change code** in the three-dot menu to change the phrase for both participants. Agree on it outside the chat first. The app checks the old code and asks for the replacement twice. Both people need the new code to reopen the conversation. Either participant can choose **End chat** and confirm to remove it from both accounts. An account with no chats can be deleted from **My chats**.
 
-In a browser, after you unlock a chat, refreshing it in the same tab asks for the shared code only. The app saves a room-specific sign-in token in session storage for up to 24 hours. It does not save your password, the shared code or decryption keys. **Lock** or **Sign out** clears the remembered sign-in. A fresh tab, expired sign-in or browser that blocks storage may require both steps again.
+On private devices, keep **Remember my sign-in** checked. The browser stores the login proof and bookmark key encrypted in IndexedDB with a non-exportable browser key. Anyone using the same browser profile can open your chat list or create a recovery key. Uncheck the option on a shared device. Without it, refreshing a tab may still retain a limited, revocable sign-in for that one chat for up to 24 hours. All chats still require their code after a reload. **Sign out** removes remembered access.
+
+In **My chats → Recovery key**, create a private, one-use recovery key and save it in a password manager. If you forget your password, enter your username, recovery key and new password in **Forgot password?**. Sign in again and create a fresh recovery key. An existing signed-in device can create a key. Without a password, a saved key or a signed-in device, the account cannot be recovered.
+
+Recovery uses a random 128-bit secret. The client derives a separate proof and wrapping key. The server stores the proof verifier and an encrypted copy of the original bookmark key. A successful reset consumes the recovery proof, replaces the login verifier and stores the bookmark key encrypted under the new password. No shared code changes. Previous login credentials and earlier browser grants no longer authorize requests.
+
+Tap underlined web addresses to open them. Tap the three dots on a regular message or caption to copy its text. Opening the newest messages marks earlier ordinary posts as read. View-once items require opening.
 
 In **My chats** and inside the conversation, the creator sees the recipient name they entered. The recipient sees the sender’s chosen name or **Anonymous**. The app never substitutes a username. After a successful unlock, it saves the recipient’s copy of this label encrypted with their account key. Older **Private invitation** entries refresh on the next unlock if the name is still available. A one-time opening letter stays gone, and view-once messages still hide the sender label.
 
@@ -68,7 +74,7 @@ In **My chats** and inside the conversation, the creator sees the recipient name
 
 **Online** means the other person has this chat visible. **Away** means no visible chat on their side is currently connected. Changes arrive over a private WebSocket and the app checks for updates periodically if it disconnects. Tap **New messages** to return to the latest while reading older posts.
 
-**Typing…** and **Recording voice note…** are temporary activity signals. Drafts and recordings stay local until sent. One tick means sent, two muted ticks mean the other device received the message or a private notification update, and two pink ticks mean the message appeared in the visible chat. This does not confirm playback. View-once posts disappear when opened.
+**Typing…** and **Recording voice note…** are temporary activity signals. Drafts and recordings stay local until sent. One tick means sent, two muted ticks mean the other device received the message or a private notification update, and two pink ticks mean the recipient opened the message or caught up to it in the chat. This does not confirm playback. View-once posts disappear when opened.
 
 Swipe right or tap the curved arrow on a regular message or attachment. Tap the quote in a reply to find the original. View-once messages cannot be quoted. A reply references the original by ID, so removing an attachment removes its preview too.
 
@@ -78,7 +84,7 @@ Tap the picture icon for a photo or a video up to **30 MB** (30,000,000 bytes). 
 
 Tap the microphone to start a voice note of up to 60 seconds. Pause and resume, stop to preview, discard with the trash can, or send directly. Holding the microphone lets you release to send, slide left to cancel or slide up for hands-free recording. The waveform is measured on the recording device, encrypted and loaded with the message. Playback supports seeking and 1×, 1.5× and 2× speed.
 
-Open the smiley face for emoji and five sticker packs, including **Kisses**. English spelling suggestions use a local dictionary, and automatic corrections offer Undo. Change these options in **Chat settings**. Artwork, typing effects and dictionary attribution are in [credits](vendor/credits.txt).
+Tap the smiley face, pick one or more emojis, then tap the pink send arrow. Tap the message box to keep typing. The same panel has five sticker packs, including **Kisses**. English spelling suggestions use a local dictionary, and automatic corrections offer Undo. Change these options in **Chat settings**. Artwork, typing effects and dictionary attribution are in [credits](vendor/credits.txt).
 
 The typing sound starts on **Soft taps**. Open **Chat settings**, choose a sound and tap **Preview** to listen. Six additional CC0 effects from Kenney are bundled with the app. The selection saves on this device. Windows 1.0.1 and newer keep this setting, the mute switches and spelling preferences when the private window closes.
 
@@ -106,7 +112,7 @@ Each room and account uses a SQLite-backed Durable Object. The client encrypts v
 
 Use Node.js 22.19 or newer and a compatible Wrangler 4 installation. From the project root, run `node build.mjs`, then `wrangler dev --local --port 8799`. Open [the local editor](http://127.0.0.1:8799/#create). Rebuild after changing browser files.
 
-Run `python tests/multiple.py`, `python tests/mobile.py`, `python tests/letter.py`, `python tests/guide.py`, `python tests/chat.py` and `python tests/video.py` with Playwright and Chromium installed. Add `sender` to the chat test to exercise ending a thread as its creator. Tests use local storage, simulated microphone audio and a generated silent video. The chat test transfers a full 30 MB file between two browser sessions. Run `python tests/video.py --capacity` locally to write about 520 MB of test data, check the media limit and verify text can still be sent. The test removes its temporary chat.
+Run `python tests/account.py`, `python tests/multiple.py`, `python tests/mobile.py`, `python tests/letter.py`, `python tests/guide.py`, `python tests/chat.py` and `python tests/video.py` with Playwright and Chromium installed. Add `sender` to the chat test to exercise ending a thread as its creator. Tests use local storage, simulated microphone audio and a generated silent video. The chat test transfers a full 30 MB file between two browser sessions. Run `python tests/video.py --capacity` locally to write about 520 MB of test data, check the media limit and verify text can still be sent. The test removes its temporary chat.
 
 For this deployment, `node build.mjs` and `wrangler deploy` publish the Worker. GitHub Pages publishes the root of `main`. For a fork, configure your own Worker name, rate-limit namespaces, and URLs in the frontend before deploying.
 

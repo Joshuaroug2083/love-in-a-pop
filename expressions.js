@@ -1,5 +1,30 @@
 "use strict";
 
+// Keep all labels as text. A message can open a web address only after a tap.
+function linkMessage(node,text) {
+  const links = /(?:^|[^\p{L}\p{N}_@./:+-])((?:https?:\/\/|www\.)[^\s<>"\x60]+|(?:[a-z0-9][a-z0-9-]{0,62}\.)+(?:com|org|net|edu|gov|io|app|dev|co|me|ai|ng|uk|us|info|xyz|tv|ly|be|africa|online|site)\b(?:[/?#][^\s<>"\x60]*)?)/giu;
+  let end = 0;
+  for (const match of text.matchAll(links)) {
+    const start = match.index + match[0].length - match[1].length;
+    let label = match[1].replace(/[.,!?;:'’”\]}…]+$/gu,"");
+    const opens = label.split("(").length, closes = label.split(")").length;
+    if (closes > opens) label = label.replace(/\)+$/,s=>s.slice(0,Math.max(0,s.length-closes+opens)));
+    if (/[\u0000-\u001f\u007f\\\u202a-\u202e\u2066-\u2069]/.test(label)) continue;
+    let url;
+    try { url = new URL(/^https?:/i.test(label) ? label : "https://"+label); } catch { continue; }
+    if (!["https:","http:"].includes(url.protocol) || url.username || url.password || !url.hostname) continue;
+    const link = document.createElement("a");
+    link.textContent = label;
+    link.href = url.href;
+    link.rel = "noopener noreferrer nofollow";
+    link.target = window.LoveDevice && window.LoveDevice.platform !== "windows" ? "_self" : "_blank";
+    link.dir = "ltr";
+    node.append(text.slice(end,start),link);
+    end = start + label.length;
+  }
+  node.append(text.slice(end));
+}
+
 // Stickers are sent as short encrypted text, so an older client can still
 // show the caption. Only these local symbols can be rendered as artwork.
 function createExpressions(input,chooseSticker) {
@@ -25,6 +50,7 @@ function createExpressions(input,chooseSticker) {
   }));
   const $ = selector => document.querySelector(selector);
   const picker = $("#expressions");
+  const toggle = $("#open-expressions");
   const grid = $("#expressions-grid");
   const tabs = $("#expressions-tabs");
   const ns = "http://www.w3.org/2000/svg";
@@ -35,7 +61,7 @@ function createExpressions(input,chooseSticker) {
     if (!item) {
       const p = document.createElement("p");
       p.dir = "auto";
-      p.textContent = text;
+      linkMessage(p,text);
       return p;
     }
     const box = document.createElement("span");
@@ -72,7 +98,7 @@ function createExpressions(input,chooseSticker) {
       else button.textContent = item;
       button.onclick = () => {
         if (index) {
-          picker.close();
+          close();
           chooseSticker(item,render(item));
         } else {
           if (input.value.length - (end-start) + item.length > input.maxLength) {
@@ -82,28 +108,49 @@ function createExpressions(input,chooseSticker) {
           input.setRangeText(item,start,end,"end");
           start = end = input.selectionEnd;
           input.dispatchEvent(new Event("input",{bubbles:true}));
-          $("#expressions-hint").textContent = input.value.slice(-52);
+          if (end === input.value.length) input.scrollTop = input.scrollHeight;
         }
       };
       grid.append(button);
     }
     grid.scrollTop = 0;
-    $("#expressions-hint").textContent = index ? "Choose a sticker to preview before sending." : "Pick emojis, then choose Done.";
+    $("#expressions-hint").textContent = "";
   }
   names.forEach((title,i) => {
     const tab = document.createElement("button");
     tab.type = "button";
     tab.textContent = title;
-    tab.onclick = () => select(i);
+    tab.onclick = () => {
+      select(i);
+      tab.scrollIntoView({inline:"nearest",block:"nearest"});
+    };
     tabs.append(tab);
   });
-  $("#open-expressions").onclick = () => {
+  function close() {
+    picker.hidden = true;
+    toggle.setAttribute("aria-expanded","false");
+    $("#expressions-hint").textContent = "";
+  }
+  toggle.onclick = () => {
+    if (!picker.hidden) return close();
+    const stream = $("#stream");
+    const atBottom = stream.scrollHeight - stream.scrollTop - stream.clientHeight < 24;
     start = input.selectionStart;
     end = input.selectionEnd;
+    input.blur();
     select(selected);
-    picker.showModal();
+    picker.hidden = false;
+    toggle.setAttribute("aria-expanded","true");
+    if (atBottom) stream.scrollTop = stream.scrollHeight;
   };
-  $("#expressions .close").onclick = () => picker.close();
-  $("#expressions-done").onclick = () => { picker.close(); if (!input.disabled) input.focus(); };
-  return {render,isSticker:text=>catalog.has(text),close:()=>{if(picker.open) picker.close(); $("#expressions-hint").textContent="";}};
+  $("#expressions .close").onclick = close;
+  $("#send").addEventListener("submit",close);
+  input.addEventListener("focus",close);
+  document.addEventListener("click",event => {
+    if (!picker.hidden && !picker.contains(event.target) && !toggle.contains(event.target)) close();
+  });
+  document.addEventListener("keydown",event => {
+    if (event.key === "Escape" && !picker.hidden) { close(); toggle.focus(); }
+  });
+  return {render,isSticker:text=>catalog.has(text),close};
 }

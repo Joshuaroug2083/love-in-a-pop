@@ -131,16 +131,25 @@ const Voice = (() => {
     function stop(send = false) {
       const job = current;
       release();
-      if (!job?.capture) return discard();
+      if (!job) return;
+      if (!job.capture) {
+        // The first hold may end while Android asks for permission.
+        status.textContent = "Allow the microphone, then tap the arrow when you’re done.";
+        return;
+      }
       if (job.capture.state === "inactive") return;
       job.elapsed = elapsed(job);
       job.send = send && job.elapsed >= 350;
-      job.capture.stop();
+      try { job.capture.stop(); }
+      catch (err) { fail(job,err); }
     }
     function fail(job,err) {
       if (job !== current) return;
       discard();
-      status.textContent = err.name === "NotAllowedError" ? "Allow microphone access to record a voice note." :
+      status.textContent = err.name === "NotAllowedError" ? (document.body.classList.contains("phone")
+        ? "Allow Microphone in Android Settings → Apps → Love in a Pop → Permissions. Then tap the mic again."
+        : "Allow microphone access in this site’s permissions and try again.") :
+        err.name === "NotReadableError" ? "The microphone is busy. Close any call or other recorder and try again." :
         err.message || "Couldn’t record. Try again.";
     }
     function hint() {
@@ -169,15 +178,24 @@ const Voice = (() => {
       try {
         if (!window.MediaRecorder || !navigator.mediaDevices?.getUserMedia)
           throw Error("This device can’t record voice notes.");
-        const mimeType = ["audio/webm;codecs=opus","audio/mp4","audio/ogg;codecs=opus","audio/webm"]
-          .find(type=>MediaRecorder.isTypeSupported(type));
-        if (!mimeType) throw Error("No supported audio format.");
         for (const media of document.querySelectorAll("audio,video")) media.pause();
         const stream = await navigator.mediaDevices.getUserMedia({audio:true});
         if (current !== job) return stream.getTracks().forEach(track=>track.stop());
         if (document.hidden) { stream.getTracks().forEach(track=>track.stop()); return discard(); }
         job.stream = stream;
-        const capture = job.capture = new MediaRecorder(stream,{mimeType,audioBitsPerSecond:32000});
+        // Some WebViews reject the preferred bitrate or codec at start.
+        let capture, mimeType;
+        for (const options of [{mimeType:"audio/webm;codecs=opus",audioBitsPerSecond:32000},
+            {mimeType:"audio/webm"},{mimeType:"audio/mp4"},{mimeType:"audio/ogg;codecs=opus"},{}]) {
+          try {
+            capture = new MediaRecorder(stream,options);
+            capture.start();
+            mimeType = capture.mimeType || options.mimeType;
+            break;
+          } catch { capture = null; }
+        }
+        if (!capture) throw Error("Couldn’t start recording. Update Android System WebView or try another browser.");
+        job.capture = capture;
         try {
           const ctx = job.context = new AudioContext();
           ctx.resume().catch(()=>{});
@@ -198,7 +216,10 @@ const Voice = (() => {
             const to = Math.ceil((i+1)*job.peaks.length/52);
             peaks.push(Math.max(...job.peaks.slice(from,to)));
           }
-          const blob = new Blob(job.chunks,{type:mimeType.split(";")[0]});
+          const type = (job.chunks[0]?.type || mimeType || "").split(";")[0].toLowerCase();
+          if (!job.chunks.length) return fail(job,Error("Nothing was recorded. Wait for the timer, then speak and tap Send."));
+          if (!["audio/webm","audio/mp4","audio/ogg"].includes(type)) return fail(job,Error("This recording format isn’t supported. Try updating your browser."));
+          const blob = new Blob(job.chunks,{type});
           reset();
           ready(blob,{seconds,peaks},job.send);
         };
@@ -206,7 +227,6 @@ const Voice = (() => {
         meter.classList.remove("paused");
         pause.disabled = typeof capture.pause !== "function";
         label(pause,"Pause recording");
-        capture.start();
         job.start = performance.now();
         signal("recording");
         hint();
@@ -238,7 +258,7 @@ const Voice = (() => {
       if (!e.isPrimary || e.button !== 0) return;
       ignoreClick = false;
       if (current || button.disabled) return;
-      button.setPointerCapture(e.pointerId);
+      try { button.setPointerCapture(e.pointerId); } catch { return; }
       press = {id:e.pointerId,x:e.clientX,y:e.clientY};
       press.timer = setTimeout(()=>{
         if (!press) return;
@@ -266,8 +286,8 @@ const Voice = (() => {
     button.onpointercancel = button.onlostpointercapture = e => {
       if (press?.id === e.pointerId) {
         ignoreClick = true;
-        if (press.held) discard();
-        else release();
+        release();
+        if (current?.capture) hint();
       }
     };
     button.onclick = e => {
@@ -276,7 +296,7 @@ const Voice = (() => {
       else start();
     };
     document.addEventListener("visibilitychange",()=>{
-      if (document.hidden && current) stop();
+      if (document.hidden && current?.capture) stop();
     });
     return {reset,stop};
   }

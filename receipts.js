@@ -5,7 +5,7 @@
 function createReceipts(stream,ack) {
   const pending = new Map();
   const states = new Map();
-  const visible = new Set();
+  const visible = new Set(), ordinary = new Set();
   let flushTimer, readTimer, busy = false, stopped = false;
 
   function schedule() {
@@ -17,6 +17,7 @@ function createReceipts(stream,ack) {
     schedule();
   }
   function mark(id,state) {
+    if (state === 2) ordinary.delete(id);
     if (state <= (states.get(id) ?? -1)) return;
     states.set(id,state);
     if (pending.get(id) <= state) pending.delete(id);
@@ -43,22 +44,28 @@ function createReceipts(stream,ack) {
     }
   }
 
+  function readOpenChat() {
+    readTimer = null;
+    if (stopped || document.hidden || !document.hasFocus() || !stream.clientHeight ||
+        document.querySelector("dialog[open]")) return;
+    const bounds = stream.getBoundingClientRect();
+    // Opening the latest messages catches up the previous ordinary history.
+    // While scrolled back, new messages below the reader stay unread.
+    const atEnd = stream.scrollHeight - stream.scrollTop - stream.clientHeight < 12;
+    if (atEnd) for (const id of ordinary) queue(id,2);
+    for (const node of visible) {
+      if (!node.isConnected) { visible.delete(node); continue; }
+      const rect = node.getBoundingClientRect();
+      const height = Math.min(bounds.bottom,rect.bottom) - Math.max(bounds.top,rect.top);
+      if (!atEnd && height < Math.min(rect.height,bounds.height) * .45) continue;
+      queue(Number(node.dataset.post),2);
+      observer.unobserve(node);
+      visible.delete(node);
+    }
+  }
   function checkVisible() {
-    clearTimeout(readTimer);
-    if (stopped || document.hidden || !document.hasFocus() || !visible.size) return;
-    readTimer = setTimeout(() => {
-      if (stopped || document.hidden || !document.hasFocus() || document.querySelector("dialog[open]")) return;
-      const bounds = stream.getBoundingClientRect();
-      for (const node of visible) {
-        if (!node.isConnected) { visible.delete(node); continue; }
-        const rect = node.getBoundingClientRect();
-        const height = Math.min(bounds.bottom,rect.bottom) - Math.max(bounds.top,rect.top);
-        if (height < Math.min(rect.height,bounds.height) * .45) continue;
-        queue(Number(node.dataset.post),2);
-        observer.unobserve(node);
-        visible.delete(node);
-      }
-    },300);
+    if (stopped || readTimer || !ordinary.size || document.hidden) return;
+    readTimer = setTimeout(readOpenChat,100);
   }
   const observer = new IntersectionObserver(entries => {
     for (const entry of entries) {
@@ -72,6 +79,7 @@ function createReceipts(stream,ack) {
   window.addEventListener("focus",checkVisible);
   stream.addEventListener("scroll",checkVisible);
   return {
+    checkVisible,
     add(bubble,time,post,mine) {
       if (mine) {
         const tick = document.createElementNS("http://www.w3.org/2000/svg","svg");
@@ -87,7 +95,10 @@ function createReceipts(stream,ack) {
         mark(post.id,0);
       } else {
         queue(post.id,1);
-        if (!post.duration) observer.observe(bubble);
+        if (!post.duration) {
+          ordinary.add(post.id);
+          observer.observe(bubble);
+        }
       }
     },
     mark,
@@ -96,13 +107,22 @@ function createReceipts(stream,ack) {
         if (Number(node.dataset.post) === id) { visible.delete(node); observer.unobserve(node); }
       }
       pending.delete(id);
+      ordinary.delete(id);
       states.delete(id);
     },
     stop() {
+      if (stopped) return;
+      clearTimeout(readTimer);
+      readOpenChat();
       stopped = true;
       observer.disconnect();
       clearTimeout(flushTimer);
-      clearTimeout(readTimer);
+      // A quick Back or Lock can beat the normal debounce. Flush even if an
+      // earlier delivery batch is still in flight. Server updates are monotonic.
+      const final = Array.from(pending);
+      for (let i=0;i<final.length;i+=100) ack(final.slice(i,i+100)).catch(()=>{});
+      pending.clear();
+      ordinary.clear();
       document.removeEventListener("visibilitychange",checkVisible);
       document.removeEventListener("close",checkVisible,true);
       window.removeEventListener("focus",checkVisible);

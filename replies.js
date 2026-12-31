@@ -61,7 +61,7 @@ function createReplies({stream,input,canReply}) {
       bubble.classList.remove("swiping");
     };
     bubble.onpointerdown = e => {
-      if (!e.isPrimary || e.pointerType === "mouse" || e.target.closest("audio,video,.voice-player")) return;
+      if (!e.isPrimary || e.pointerType === "mouse" || e.target.closest("audio,video,a,.voice-player")) return;
       from = {x:e.clientX,y:e.clientY};
     };
     bubble.onpointermove = e => {

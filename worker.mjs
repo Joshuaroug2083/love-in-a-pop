@@ -35,7 +35,7 @@ export default {
       return space.get(id).fetch(req);
     }
     if (req.method !== "POST") return fail(403);
-    const route = /^\/api\/(login|register|list|inbox|push-device|remove-profile|create|[0-9a-f]{64}\/(?:open|key|shelf-name|chat-labels|change-code|ack|sync|watch|forget|send|edit|delete|media|view|end|storage|remove-media|video-start|video-put|video-get|video-cancel))$/.exec(url.pathname);
+    const route = /^\/api\/(login|register|save-recovery|recover|reset-password|list|inbox|push-device|remove-profile|create|[0-9a-f]{64}\/(?:open|key|shelf-name|chat-labels|change-code|ack|sync|watch|forget|send|edit|delete|media|view|end|storage|remove-media|video-start|video-put|video-get|video-cancel))$/.exec(url.pathname);
     if (!route) return fail(404);
     const [room, action] = route[1].split("/");
     const binary = action === "video-put";
@@ -43,7 +43,7 @@ export default {
     const fresh = room === "create";
     const length = Number(req.headers.get("Content-Length"));
     if (!length || length > (binary ? partSize + overhead : action === "send" ? 1750000 : 16000)) return fail(413);
-    const limiter = fresh || room === "register" ? env.NEW_ROOMS : env.TRANSFERS;
+    const limiter = fresh || ["register","recover","reset-password","save-recovery"].includes(room) ? env.NEW_ROOMS : env.TRANSFERS;
     if (!(await limiter.limit({key: ip})).success) return fail(429);
     const user = req.headers.get("X-User");
     const tab = req.headers.get("X-Tab");
@@ -51,12 +51,37 @@ export default {
       // The room verifies its own short-lived tab grant. It cannot be used
       // for account operations, new invitations or opening a different room.
       if (!action || !validKey(tab) || !validKey(user)) return fail(401);
+      // Tab grants minted before a password reset no longer authorize access.
+      const changed = await env.PROFILES.getByName(user).passwordChanged();
+      const headers = new Headers(req.headers);
+      headers.set("X-Password-Changed",String(changed));
+      req = new Request(req,{headers});
     } else if (user !== null || (!fresh && !action)) {
       const login = req.headers.get("X-Login");
       if (!validKey(user) || !validKey(login)) return fail(401);
       const profile = env.PROFILES.getByName(user);
-      const status = await profile.authenticate(await verifier(login),room === "register");
+      const digest = await verifier(login);
+      const validBox = value => typeof value === "string" && /^[A-Za-z0-9_-]{80}$/.test(value);
+      if (room === "recover") {
+        const wrapped = await profile.recover(digest);
+        return wrapped ? reply({wrapped}) : fail(401);
+      }
+      if (room === "reset-password") {
+        const body = await req.json().catch(()=>null);
+        if (!validKey(body?.next) || !validBox(body?.wrapped)) return fail(400);
+        return await profile.resetPassword(digest,await verifier(body.next),body.wrapped) ? reply({ok:true}) : fail(401);
+      }
+      const status = await profile.authenticate(digest,room === "register",room === "login");
+      if (status === "revoked") {
+        return reply({error:401,changed:true},401);
+      }
       if (status !== 200) return fail(status);
+      if (room === "login") return reply({wrapped:await profile.passwordBox(digest)});
+      if (room === "save-recovery") {
+        const body = await req.json().catch(()=>null);
+        if (!validKey(body?.proof) || !validBox(body?.wrapped)) return fail(400);
+        return await profile.setRecovery(digest,await verifier(body.proof),body.wrapped) ? reply({ok:true}) : fail(401);
+      }
       if (room === "push-device") {
         const body = await req.json().catch(() => null);
         if (body?.status === true) return reply(await profile.deviceStatus());
@@ -430,7 +455,8 @@ export class LetterRoom extends DurableObject {
     let grant;
     if (digest) {
       if (!room.owner || !this.exists("grants")) return fail(401);
-      grant = this.db.exec("SELECT side FROM grants WHERE kind='tab' AND digest=? AND user=? AND expires>?",digest,user,now).toArray()[0];
+      const cutoff = Number(req.headers.get("X-Password-Changed")) || 0;
+      grant = this.db.exec("SELECT side FROM grants WHERE kind='tab' AND digest=? AND user=? AND expires>?",digest,user,Math.max(now,cutoff + 86400000)).toArray()[0];
       if (!grant) return fail(401);
     }
     if (room.reset > now && room.failures >= 8) return fail(429);
@@ -758,7 +784,7 @@ export class Profile extends DurableObject {
     this.db = ctx.storage.sql;
   }
 
-  authenticate(digest, signup) {
+  authenticate(digest, signup, signingIn) {
     const exists = this.db.exec("SELECT 1 FROM sqlite_master WHERE name='login'").toArray().length;
     if (!exists) {
       if (!signup) return 401;
@@ -772,9 +798,54 @@ export class Profile extends DurableObject {
     const now = Date.now();
     if (reset > now && failures >= 8) return 429;
     if (digest === saved) return 200;
+    // A device still polling with its revoked credential must not lock the
+    // owner out of their new password. Explicit login attempts stay limited.
+    if (!signingIn && this.recoveryState()?.revoked === digest) return "revoked";
     if (reset <= now) this.db.exec("UPDATE login SET reset=?,failures=1",now+60000);
     else this.db.exec("UPDATE login SET failures=failures+1");
     return 401;
+  }
+
+  recoveryState() {
+    if (!this.db.exec("SELECT 1 FROM sqlite_master WHERE name='recovery'").toArray().length) return null;
+    return this.db.exec("SELECT * FROM recovery WHERE id=1").toArray()[0];
+  }
+
+  passwordChanged() { return this.recoveryState()?.changed || 0; }
+
+  passwordBox(login) {
+    if (!this.db.exec("SELECT 1 FROM login WHERE digest=?",login).toArray().length) throw Error("Account changed");
+    return this.recoveryState()?.passwordBox || null;
+  }
+
+  setRecovery(login,proof,wrapped) {
+    if (!this.db.exec("SELECT 1 FROM login WHERE digest=?",login).toArray().length) return false;
+    this.db.exec("CREATE TABLE IF NOT EXISTS recovery (id INTEGER PRIMARY KEY, proof TEXT, backup TEXT, passwordBox TEXT, changed INTEGER, revoked TEXT)");
+    this.db.exec("INSERT INTO recovery(id,proof,backup) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET proof=excluded.proof,backup=excluded.backup",proof,wrapped);
+    return true;
+  }
+
+  recover(proof) {
+    const record = this.recoveryState();
+    return record?.proof === proof ? record.backup : null;
+  }
+
+  resetPassword(proof,next,wrapped) {
+    // Atomically consume the one-use recovery proof and preserve the encrypted
+    // bookmarks. Only the client can unwrap their key with the new password.
+    const ok = this.ctx.storage.transactionSync(() => {
+      if (!this.recover(proof)) return false;
+      if (this.db.exec("SELECT 1 FROM login WHERE digest=?",next).toArray().length) return false;
+      // Keep just the last revoked verifier to distinguish stale signed-in
+      // devices from wrong guesses. Do not reveal reset status to guesses.
+      this.db.exec("UPDATE recovery SET proof=NULL,backup=NULL,passwordBox=?,changed=?,revoked=(SELECT digest FROM login) WHERE id=1",wrapped,Date.now());
+      this.db.exec("UPDATE login SET digest=?,failures=0,reset=0",next);
+      if (this.hasDevices()) this.db.exec("DELETE FROM devices");
+      if (this.db.exec("SELECT 1 FROM sqlite_master WHERE name='list_tickets'").toArray().length) this.db.exec("DELETE FROM list_tickets");
+      return true;
+    });
+    if (ok) for (const socket of this.ctx.getWebSockets()) socket.close(4001,"Password changed");
+    return ok;
   }
 
   async dropEmpty(digest) {

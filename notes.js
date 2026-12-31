@@ -298,6 +298,7 @@
 
   async function start() {
     await Rooms.restoreMobile();
+    button.disabled = false;
     Rooms.connect(display,username => {
       composingInvite = true;
       form.reset();

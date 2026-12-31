@@ -12,7 +12,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Love in a Pop")]
 [assembly: AssemblyProduct("Love in a Pop")]
-[assembly: AssemblyVersion("1.0.2.0")]
+[assembly: AssemblyVersion("1.0.3.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace LoveInAPop
@@ -202,7 +202,10 @@ namespace LoveInAPop
         static void OpenExternal(string address)
         {
             if (address == Origin + "/help/") address = Help;
-            if (address != Help && address != Updates) return;
+            Uri target;
+            if (!Uri.TryCreate(address,UriKind.Absolute,out target) || !String.IsNullOrEmpty(target.UserInfo) ||
+                String.IsNullOrEmpty(target.Host) || (target.Scheme != Uri.UriSchemeHttps && target.Scheme != Uri.UriSchemeHttp)) return;
+            address = target.AbsoluteUri;
             try { Process.Start(new ProcessStartInfo(address) { UseShellExecute = true }); }
             catch (System.ComponentModel.Win32Exception) { MessageBox.Show("Open this page in a browser\n" + address, NameText); }
         }

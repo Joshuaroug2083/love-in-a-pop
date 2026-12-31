@@ -257,6 +257,7 @@ with sync_playwright() as engine:
     # An existing signed-in creator follows the exact same link sent to the recipient.
     other=page()
     other.goto(two)
+    other.uncheck('#remember')
     login(other,'a')
     unlock(other,second)
     expect(other.locator('#thread-title')).to_have_text("Robin")

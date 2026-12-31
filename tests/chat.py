@@ -199,7 +199,7 @@ def live_tests(a,g):
         expect(p.locator('#thread-title')).to_have_text(peer)
         expect(p.locator('#connection')).to_have_text('Online',timeout=12000)
     for p,other in ((g,a),(a,g)):
-        saved=p.evaluate("sessionStorage.getItem(window.LoveDevice ? 'testProfile' : 'love-in-a-pop.room.v1')")
+        saved=p.evaluate("async()=>window.LoveDevice ? sessionStorage.testProfile : JSON.stringify(await BrowserLogin.read())")
         assert saved and password not in saved and phrase not in saved
         p.reload()
         expect(p.locator('#account')).to_be_hidden()
@@ -456,12 +456,13 @@ with sync_playwright() as engine:
         next_window(batch)
         storage_tests(a,g)
         live_tests(a,g)
-        with g.expect_navigation():
-            clicked(g,'#lock')
-        expect(g.locator('#account')).to_be_visible()
+        clicked(g,'#lock')
+        expect(g.locator('#gate')).to_be_visible()
+        expect(g.locator('#account')).to_be_hidden()
+        expect(g.locator('#secret')).to_have_value('')
         expect(a.locator('#connection')).to_have_text('Away',timeout=10000)
         assert g.evaluate("sessionStorage.getItem('love-in-a-pop.room.v1')===null")
-        expect(g.locator('.unseal')).to_be_visible()
+        expect(g.locator('#thread')).to_be_hidden()
         g.close()
         g=page(360,720)
         pages[1]=g

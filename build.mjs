@@ -1,4 +1,4 @@
-import {mkdir,copyFile,writeFile,cp} from "node:fs/promises";
+import {mkdir,copyFile,writeFile,readFile,cp} from "node:fs/promises";
 
 await mkdir(".web/fonts",{recursive:true});
 await mkdir(".web/narration",{recursive:true});
@@ -10,8 +10,23 @@ for (const file of [".well-known/assetlinks.json","android/index.html","help/ind
   "preview.png","fonts/fredoka.woff2","fonts/pacifico.woff2","fonts/fredoka-LICENSE.txt","fonts/pacifico-LICENSE.txt"]) {
   await copyFile(file, ".web/" + file);
 }
-// The Worker stays on the chat origin, while Pages serves the public landing page.
-await copyFile("letter.html", ".web/index.html");
+// A URL fragment never reaches the Worker. Serve the same landing content
+// as Pages and let the browser activate the chat at its existing /# URLs.
+const [home,chat] = await Promise.all(["index.html","letter.html"].map(f=>readFile(f,"utf8")));
+const publicSite = "https://joshuaroug2083.github.io/love-in-a-pop/";
+const landing = home.replace(/<script>[\s\S]*?<\/script>/,"")
+  .replace('<html lang="en">',chat.match(/<html [^>]+>/)[0])
+  .replace('initial-scale=1"', 'initial-scale=1, viewport-fit=cover"')
+  .replace('href="./downloads/','href="'+publicSite+'downloads/')
+  .replaceAll("./letter.html#create","#create")
+  .replaceAll('href="https://love-in-a-pop.joshuaredeem.workers.dev/#app"','href="#app"');
+const assets = chat.match(/<(?:link rel="stylesheet"|script defer)[^>]+>(?:<\/script>)?/g).join("\n");
+const content = chat.split("<body>")[1].split("</body>")[0];
+await copyFile("entry.js",".web/entry.js");
+await copyFile("browser-login.js",".web/browser-login.js");
+await writeFile(".web/index.html", landing.replace("</body>",()=>`<template id="chat-content">${content}</template>
+<template id="chat-assets">${assets}</template>
+<script src="entry.js?v=2"></script></body>`));
 await writeFile(".web/_headers", `/*
   Cache-Control: no-store
   Referrer-Policy: no-referrer

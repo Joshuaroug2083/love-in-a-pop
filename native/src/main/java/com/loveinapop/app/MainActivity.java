@@ -173,7 +173,8 @@ public final class MainActivity extends Activity {
                     if (request.isForMainFrame() && request.hasGesture() && view == web) updates.check(true);
                     return true;
                 }
-                if (request.isForMainFrame() && request.hasGesture() && "https".equals(uri.getScheme())) {
+                if (request.isForMainFrame() && request.hasGesture() && uri.getHost() != null && uri.getUserInfo() == null &&
+                        ("https".equals(uri.getScheme()) || "http".equals(uri.getScheme()))) {
                     try { startActivity(new Intent(Intent.ACTION_VIEW, uri)); }
                     catch (android.content.ActivityNotFoundException ignored) { }
                 }

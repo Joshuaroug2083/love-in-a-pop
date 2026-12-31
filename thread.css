@@ -139,6 +139,14 @@ button:disabled{opacity:.62;cursor:default}
 @media(max-width:370px){.inbox-actions button{font-size:14px;padding:0 8px;gap:4px}}
 #remove-profile{display:block;margin:0 auto 8px;text-decoration:underline;min-height:38px;font-size:14px}
 #profile-error:empty{display:none}
+#forgot-password{display:block;margin:12px auto 0;min-height:38px;text-decoration:underline}
+#recovery .close{font:26px system-ui}
+#recovery-title{font-size:clamp(24px,6.5vw,32px);margin:16px auto}
+#recovery label{display:block;margin-top:12px}
+#recovery .primary,#recovery .secondary{margin-top:14px;width:100%}
+#recovery-output{font:600 16px/1.55 monospace;resize:none}
+#library-dialog .options{gap:3px 10px}
+#library-dialog .options button,#library-dialog .options .app-updates{font-size:14px}
 .vanish-line{display:flex;align-items:center;justify-content:flex-end;gap:9px;margin-bottom:6px;font-size:14px;padding-right:3px}
 .vanish-line select{appearance:auto;font:inherit;color:#951441;background:#ffe8ef;border:1px solid #ffd5e0;padding:6px 10px;border-radius:18px;min-height:36px}
 #vanish-hint{padding:0 7px 8px;margin:0}
@@ -359,29 +367,31 @@ body:has(#thread:not([hidden])) .home-help{display:none}
 #thread .bubble .edited{font-style:italic}
 #thread .bubble>.message-menu{position:absolute;bottom:0;right:0}
 #thread .bubble:has(>.message-menu){position:relative;padding-right:40px}
-#post-actions h2,#expressions h2{font-size:clamp(21px,6.2vw,30px);padding:0 16px;margin-bottom:14px}
+#post-actions h2{font-size:clamp(21px,6.2vw,30px);padding:0 16px;margin-bottom:14px}
 #post-actions .close,#expressions .close{font:26px system-ui}
 #post-menu,#post-form{display:grid;gap:10px}
 #post-actions :is(.primary,.secondary){margin:0;width:100%}
 #post-menu #post-remove{color:#b31444;border:1px solid #ec7f97}
 #post-form textarea{max-height:30dvh;resize:vertical}
-#expressions .sheet{padding:20px 14px 14px}
-#expressions-tabs{display:flex;justify-content:center;flex-wrap:wrap;gap:6px;margin:0 auto 10px}
-#expressions-tabs button,#expressions-done{padding:6px 10px;border-radius:20px;color:#952448;font-size:15px;min-height:36px;background:#ffe6ee}
-#expressions-tabs button[aria-pressed=true]{color:white;background:#c91753}
-#expressions-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;overflow:auto;max-height:min(350px,42dvh);overscroll-behavior:contain;padding:4px}
+#expressions:not([hidden]){display:flex;flex-direction:column;flex:none;max-height:42dvh;border-top:1px solid #ffd7e3;background:#fffafa;padding:6px 10px 8px}
+.pack-picker{display:flex;align-items:center;gap:4px;flex:none}
+#thread #expressions .close{position:static;display:grid;place-items:center;flex:none;width:36px;min-height:38px;height:38px;padding:0}
+#expressions-tabs{display:flex;min-width:0;flex:1;gap:6px;overflow-x:auto;scrollbar-width:thin}
+#thread #expressions-tabs button{flex:none;white-space:nowrap;padding:6px 10px;border-radius:20px;color:#952448;font-size:14px;min-height:36px;background:#ffe6ee}
+#thread #expressions-tabs button[aria-pressed=true]{color:white;background:#c91753}
+#expressions-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-auto-rows:max-content;gap:5px;min-height:0;overflow:auto;max-height:min(260px,32dvh);overscroll-behavior:contain;padding:4px}
 #expressions-grid.emoji-grid{grid-template-columns:repeat(auto-fit,minmax(40px,1fr));gap:3px}
-#expressions-grid button{display:grid;place-items:center;border-radius:16px;background:#fff0f5;color:#872344;padding:4px;min-height:44px;min-width:0}
+#expressions-grid button{display:grid;place-items:center;border-radius:16px;background:#fff0f5;color:#872344;padding:4px;min-height:44px;min-width:0;touch-action:manipulation}
 #expressions-grid button:hover,#expressions-grid button:focus-visible{background:#ffdbe9}
 #expressions-grid.emoji-grid button{background:transparent;font-size:26px;padding:0}
 #expressions-grid.emoji-grid button:hover{background:#ffdfec}
 .love-sticker{display:grid;place-items:center;font-size:16px;font-weight:600;color:#a30841;line-height:1.2;text-align:center}
 .love-sticker svg{width:105px;height:105px;max-width:100%;filter:drop-shadow(0 2px white) drop-shadow(1px 2px 2px #a51b4a22)}
 #sample .love-sticker svg,#expressions-grid .love-sticker svg{width:64px;height:64px}
-#expressions-grid .love-sticker{font-size:14px}
-#expressions-hint{text-align:center;margin:10px 0;overflow-wrap:anywhere}
-#expressions-done{display:block;margin:auto;width:80%;min-height:40px}
-.art-credit{font-size:12px;line-height:1.3;text-align:center;color:#883451;margin:10px 0 0}
+#expressions-grid .love-sticker{font-size:14px;min-width:0;overflow-wrap:anywhere;gap:3px}
+#expressions-hint{text-align:center;margin:4px 0;overflow-wrap:anywhere}
+#expressions-hint:empty,#expressions-grid.emoji-grid ~ .art-credit{display:none}
+.art-credit{font-size:12px;line-height:1.3;text-align:center;color:#883451;margin:4px 0 0}
 .spell-options{display:flex;flex-wrap:wrap;gap:4px;margin:5px 0}
 .spell-options button,#thread .spell-options button{font-size:15px;color:#922247;padding:7px 11px;background:#ffe2ec;border-radius:14px;min-height:34px}
 @media(max-width:385px){
@@ -442,6 +452,7 @@ body:has(#thread:not([hidden])) .home-help{display:none}
 #app-options details[open]{margin-bottom:8px}
 #app-options .secondary{margin:8px auto}
 #gate-title{overflow-wrap:anywhere;padding:0 6px}
+:is(.post-text,.media-caption,#single) a{color:inherit;text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:1.5px;overflow-wrap:anywhere;font-weight:600}
 .gate-shortcuts{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0 3px}
 .gate-shortcuts :is(#app-create,#choose-chat),#ready-chats{
   flex:1;min-height:44px;white-space:nowrap;border-radius:14px;background:#ffe3ed;
