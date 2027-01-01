@@ -126,6 +126,16 @@ Changing a shared code wraps the original room key material with a new locally d
 
 Each room and account uses a SQLite-backed Durable Object. The client encrypts videos in 2 MB parts with a fresh key per video. The key is encrypted inside the post. The Worker checks the exact size of each part and only publishes complete videos. It cleans up abandoned uploads after 30 minutes. Starting another upload from the same side replaces any unfinished one. Expiry and deletion remove app access. Hosting providers may retain infrastructure logs or backups. The app uses rate limits and the platform's quotas still apply.
 
+## Inbox cache and capacity
+
+The Worker always checks account access in Cloudflare. Upstash Redis can skip the individual room lookups for a recently checked empty background inbox page. A cache entry is an opaque per-revision key and a zero, valid for up to 120 seconds. New activity retires the old key before notifying subscribers. Foreground chats, push confirmations, delivery receipts and live subscriptions bypass Redis. Redis errors fall back to the ordinary Cloudflare lookup. A Cloudflare database quota pause still affects chat.
+
+Configure the optional Worker secret `LOVE_REDIS` with `wrangler secret put LOVE_REDIS`. Its value is a JSON object containing `url` (the HTTPS REST endpoint) and `token` (the database REST token). Keep this secret outside Git and the public assets. For local tests use a dedicated test database and a private Wrangler environment file. Omitting the secret disables caching.
+
+Run `node --test tests/inbox-cache.mjs tests/realtime.mjs` for cache fallback, coalescing and socket recovery. With local Wrangler on port 8799, `python tests/service.py` checks a simulated pause and two-way messaging. Add `--cache` when a Redis test database is configured. The explicit `--live` flag creates and removes a temporary conversation on the production service.
+
+Run `python tests/load.py` only with an isolated local Wrangler state and a separate local config with both per-minute limits raised above 500. To measure SQLite rows on seeded histories, use a separate local config with `tests/usage.mjs` as the entry point and the same Durable Object bindings, without assets. Request the local root on 127.0.0.1. Keep both test configurations out of deployment.
+
 ## Local development
 
 Use Node.js 22.19 or newer and a compatible Wrangler 4 installation. From the project root, run `node build.mjs`, then `wrangler dev --local --port 8799`. Open [the local editor](http://127.0.0.1:8799/#create). Rebuild after changing browser files.

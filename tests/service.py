@@ -20,9 +20,25 @@ def pause(route):
     route.fulfill(status=503,headers={"Retry-After":"2"},
                   json={"error":"daily_capacity","resetAt":int(time.time()*1000)+2000})
 
+def inbox(p,body=None):
+    return p.evaluate("""async ([headers,body])=>{
+        const response = await fetch('/api/inbox',{method:'POST',credentials:'omit',
+            headers,body:JSON.stringify({offset:0,...body})});
+        if(!response.ok) throw Error('Inbox '+response.status);
+        const data=await response.json();
+        return {hit:response.headers.get('server-timing')?.includes('cache hit') || false,
+                unread:data.items.reduce((sum,item)=>sum+item.count,0)};
+    }""",[auth,body or {}])
+
 with sync_playwright() as engine:
     browser=engine.chromium.launch()
     a,b=page(),page()
+    auth={}
+    def capture_test_login(req):
+        if req.url.endswith("/api/register"):
+            auth.update({key:value for key,value in req.headers.items()
+                         if key in {"x-user","x-login","content-type"}})
+    b.on("request",capture_test_login)
     a.goto(base+"#app")
     a.click("#app-create")
     login(a,"a",True)
@@ -32,6 +48,15 @@ with sync_playwright() as engine:
     join(b,link,"b",first)
     try:
         text="First message"
+        if "--cache" in sys.argv:
+            for _ in range(5):
+                check=inbox(b)
+                assert check["unread"]==0
+                if check["hit"]: break
+                b.wait_for_timeout(650)
+            assert check["hit"],"Cache did not return a confirmed hit"
+            print("Confirmed Redis hit for the authenticated empty inbox.",flush=True)
+            back(b)
         if not live:
             a.bring_to_front()
             a.route("**/send",pause,times=1)
@@ -46,6 +71,14 @@ with sync_playwright() as engine:
             expect(a.locator(".sent")).to_have_count(0)
             print("Paused send preserved the draft. Sync resumed automatically without replay.",flush=True)
         send(a,text)
+        if "--cache" in sys.argv:
+            expect(b.locator("#shelf strong").first).to_be_visible()
+            for _ in range(10):
+                if inbox(b)=={"hit":False,"unread":1}: break
+                b.wait_for_timeout(250)
+            else: raise AssertionError("Fresh message missing from inbox")
+            print("New message invalidated the cached empty inbox.",flush=True)
+            switch(b,"Jules")
         delivered(a,b,text)
         send(b,"Reply")
         delivered(b,a,"Reply")

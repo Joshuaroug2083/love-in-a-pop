@@ -1,4 +1,5 @@
 import { notifyDevices } from "./push.mjs";
+import { inboxCache, readInboxPage } from "./inbox-cache.mjs";
 import { emailReady, emailAction } from "./email.mjs";
 import { DurableObject } from "cloudflare:workers";
 
@@ -118,21 +119,26 @@ const routes = {
         if ((room === "inbox" || activity) &&
             (!Number.isSafeInteger(offset) || offset < 0 || offset > 1000000 ||
              (body.watch != null && (!validKey(body.watch) || offset)))) return fail(400);
-        const page = await profile.readPage(digest,room,offset,offset === 0 ? body.watch : null);
+        const cache = inboxCache(env,body,room);
+        const page = await profile.readPage(digest,room,offset,offset === 0 ? body.watch : null,!!cache);
         if (page.status === "revoked") return reply({error:401,changed:true},401);
         if (page.status !== 200) return fail(page.status);
         const {rows,live} = page;
         if (offset === null) return reply({chats:rows});
         const receivedAt = Number.isSafeInteger(body.receivedAt) && body.receivedAt > 0 ? body.receivedAt : 0;
         // Limit fan-out to one page. Each room handles its own operations.
-        const items = await Promise.all(rows.slice(0,12).map(async row => {
+        const version = page.epoch ? await verifier([page.epoch,offset,...rows].join("/")) : null;
+        let hit = false;
+        const items = await readInboxPage({cache,version,rows,context,onHit:()=>{hit=true;},load:async row => {
           const id = activity ? row.room : row;
           const thread = env.ROOMS.get(env.ROOMS.idFromString(id));
           const through = body.delivered?.[id];
           const info = await thread.inbox(user,Number.isSafeInteger(through) ? through : 0,activity,receivedAt);
           return info && {...(activity ? row : {room:id}),...info};
-        }));
-        return reply({[activity ? "chats" : "items"]:items.filter(Boolean),more:rows.length>12,live});
+        }});
+        const response = reply({[activity ? "chats" : "items"]:items,more:rows.length>12,live});
+        if (hit) response.headers.set("Server-Timing",'inbox;desc="cache hit"');
+        return response;
       }
       const status = await profile.authenticate(digest,room === "register",room === "login");
       if (status === "revoked") {
@@ -1023,6 +1029,11 @@ export class Profile extends DurableObject {
   webSocketError(socket) { socket.close(); }
 
   listChanged() {
+    // Retire the old key before waking any clients. A slow cache write for
+    // an earlier check cannot hide a new message after this notification.
+    if (this.env.LOVE_REDIS && this.ctx.storage.kv.get("inbox-epoch")) {
+      this.ctx.storage.kv.delete("inbox-epoch");
+    }
     for (const socket of this.ctx.getWebSockets()) {
       try { socket.send("refresh"); } catch { /* Refetch on reconnect. */ }
     }
@@ -1063,7 +1074,7 @@ export class Profile extends DurableObject {
     }
   }
 
-  readPage(digest,kind,offset,ticket) {
+  readPage(digest,kind,offset,ticket,cacheable) {
     const status = this.authenticate(digest,false,false);
     if (status !== 200) return {status};
     const live = ticket ? this.watchList(ticket) : undefined;
@@ -1071,7 +1082,15 @@ export class Profile extends DurableObject {
     const rows = kind === "inbox"
       ? this.db.exec("SELECT room FROM shelf ORDER BY added DESC,room LIMIT 13 OFFSET ?",offset).toArray().map(i => i.room)
       : this.list(offset);
-    return {status,rows,live};
+    let epoch;
+    if (cacheable && kind === "inbox" && rows.length) {
+      epoch = this.ctx.storage.kv.get("inbox-epoch");
+      if (!epoch) {
+        epoch = crypto.randomUUID();
+        this.ctx.storage.kv.put("inbox-epoch",epoch);
+      }
+    }
+    return {status,rows,live,epoch};
   }
 
   hasNames() {
