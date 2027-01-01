@@ -22,7 +22,7 @@ const landing = home.replace(/<script>[\s\S]*?<\/script>/,"")
   .replaceAll('href="https://love-in-a-pop.joshuaredeem.workers.dev/#app"','href="#app"');
 const assets = chat.match(/<(?:link rel="stylesheet"|script defer)[^>]+>(?:<\/script>)?/g).join("\n");
 const content = chat.split("<body>")[1].split("</body>")[0];
-for (const file of ["entry.js","studio.css","studio.js","sticker-codec.js"]) await copyFile(file,".web/"+file);
+for (const file of ["entry.js","studio.css","studio.js","sticker-codec.js","paste.js"]) await copyFile(file,".web/"+file);
 await copyFile("browser-login.js",".web/browser-login.js");
 await writeFile(".web/index.html", landing.replace("</body>",()=>`<template id="chat-content">${content}</template>
 <template id="chat-assets">${assets}</template>

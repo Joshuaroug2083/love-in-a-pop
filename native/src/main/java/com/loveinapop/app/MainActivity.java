@@ -28,6 +28,7 @@ public final class MainActivity extends Activity {
     private AppUpdates updates;
     private FrameLayout root;
     private WebView web;
+    private ChatFiles files;
     private String launch;
     private ValueCallback<Uri[]> picker;
     private PermissionRequest microphone;
@@ -89,7 +90,19 @@ public final class MainActivity extends Activity {
 
     private void start() {
         root.removeAllViews();
-        web = new WebView(this);
+        final ChatFiles transfers = files = new ChatFiles(this,io);
+        web = new WebView(this) {
+            @Override public android.view.inputmethod.InputConnection onCreateInputConnection(android.view.inputmethod.EditorInfo info) {
+                android.view.inputmethod.InputConnection base = super.onCreateInputConnection(info);
+                if (this!=web || !trusted(Uri.parse(String.valueOf(getUrl()))) ||
+                        (info.inputType & android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE)==0) return base;
+                return transfers.wrap(this,base,info);
+            }
+            @Override public boolean onTouchEvent(android.view.MotionEvent event) {
+                if (event.getActionMasked()==android.view.MotionEvent.ACTION_UP) transfers.touched();
+                return super.onTouchEvent(event);
+            }
+        };
         web.setBackgroundColor(0xffffdfeb);
         web.setSaveEnabled(false);
         web.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
@@ -114,6 +127,15 @@ public final class MainActivity extends Activity {
                         try {
                             org.json.JSONObject in = new org.json.JSONObject(data);
                             String action = in.optString("op");
+                            if (action.startsWith("paste") || action.startsWith("save-")) {
+                                runOnUiThread(() -> {
+                                    if (web == view && trusted(Uri.parse(String.valueOf(view.getUrl()))))
+                                        transfers.handle(in,answer -> {
+                                            if (web == view && trusted(Uri.parse(String.valueOf(view.getUrl())))) reply.postMessage(answer);
+                                        });
+                                });
+                                return;
+                            }
                             if (action.equals("pack-item") || action.equals("pack-open")) {
                                 StickerProvider.handle(this,in,answer -> {
                                     if (web == view && trusted(Uri.parse(String.valueOf(view.getUrl())))) reply.postMessage(answer);
@@ -241,6 +263,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int code, int result, Intent data) {
         if (updates.onResult(code,result)) return;
+        if (files != null && files.result(code,result == RESULT_OK && data != null ? data.getData() : null)) return;
         if (code != FILE || picker == null) return;
         Uri uri = result == RESULT_OK && data != null ? data.getData() : null;
         ValueCallback<Uri[]> callback = picker;
@@ -270,6 +293,7 @@ public final class MainActivity extends Activity {
     }
 
     private void closeView() {
+        if (files != null) { files.close(); files = null; }
         if (picker != null) { picker.onReceiveValue(null); picker = null; }
         if (microphone != null) { microphone.deny(); microphone = null; }
         if (web != null) {
@@ -282,7 +306,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onStop() {
         // Discard the entire unlocked document, except while handing off to Android.
-        if (picker == null && microphone == null && !askingForAlerts) {
+        if (picker == null && microphone == null && !askingForAlerts && (files == null || !files.picking())) {
             if (web != null && web.getUrl() != null) {
                 String current = destination(Uri.parse(web.getUrl()));
                 launch = current.contains("/#chat=") || current.contains("/#mine=") ? current : HOME;

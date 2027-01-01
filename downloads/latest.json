@@ -1,7 +1,7 @@
 {
-  "package": "com.loveinapop.app",
-  "versionCode": 9,
-  "versionName": "1.2.6",
-  "bytes": 806635,
-  "sha256": "34c071bf72deeb810f3cc57075fdaf71f365787b72299b5091eb69836eb1b492"
+    "package":  "com.loveinapop.app",
+    "versionCode":  10,
+    "versionName":  "1.2.7",
+    "bytes":  806635,
+    "sha256":  "ac70a26e56108c5dfb02a70a3fba791cc0a412b9f1d31fb6d2398f9b6b81c70d"
 }

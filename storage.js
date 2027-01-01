@@ -13,7 +13,7 @@ function createStoragePanel({current,request,onRemoved,onEnded}) {
   const remove = $("#remove-files");
   const cancel = $("#keep-files");
   const meter = $("#space-meter");
-  const names = {video:"Video",image:"Photo",voice:"Voice note"};
+  const names = {video:"Video",image:"Photo",voice:"Voice note",file:"File"};
   const date = new Intl.DateTimeFormat([], {month:"short",day:"numeric",hour:"numeric",minute:"2-digit"});
   let session, pending;
 
@@ -59,7 +59,7 @@ function createStoragePanel({current,request,onRemoved,onEnded}) {
     });
     list.replaceChildren(...rows);
     list.scrollTop = 0;
-    status.textContent = message || (rows.length ? "" : "No photos, videos or voice notes to remove.");
+    status.textContent = message || (rows.length ? "" : "No photos, videos, voice notes or files to remove.");
     updateSelection();
   }
 

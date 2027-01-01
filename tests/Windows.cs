@@ -117,6 +117,30 @@ namespace LoveInAPop
                 if (!account.Preferences.Contains("tick_002") || account.Preferences.Contains("secret"))
                     throw new Exception("Device preference allowlist");
                 await other.WaitFor("document.querySelector('#stream').textContent.includes('Hello from Windows')");
+                await Js(@"(async () => {
+                    const data=new DataTransfer();
+                    data.items.add(new File([await (await fetch('/preview.png')).blob()],'paste.png',{type:'image/png'}));
+                    document.querySelector('#say').dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,cancelable:true}));
+                })()");
+                await WaitFor("document.querySelector('#sample img')?.naturalWidth===1200");
+                await Js("document.querySelector('#caption').value='From the clipboard';document.querySelector('#send-now').click()");
+                await other.WaitFor("document.querySelector('.media-caption')?.textContent==='From the clipboard'");
+                await other.Js("Array.from(document.querySelectorAll('.bubble button')).find(e=>e.textContent==='View photo').click()");
+                await other.WaitFor("document.querySelector('.bubble img')?.naturalWidth===1200");
+                Console.WriteLine("Pasted photo preview, caption and delivery passed in WebView2.");
+                await Js(@"(() => {
+                    const data=new DataTransfer();
+                    data.items.add(new File(['Clipboard test'],'clipboard.txt',{type:'text/plain'}));
+                    document.querySelector('#say').dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,cancelable:true}));
+                })()");
+                await WaitFor("document.querySelector('#sample .file-card')?.textContent.includes('clipboard.txt')");
+                await Js("document.querySelector('#send-now').click()");
+                await other.WaitFor("document.querySelector('.bubble .file-card')?.textContent.includes('clipboard.txt')");
+                await other.Js("document.querySelector('.bubble .file-card').click()");
+                var exported = Path.Combine(other.directory,"clipboard.txt");
+                for (int i=0; i<100 && !File.Exists(exported); i++) await Task.Delay(100);
+                if (!File.Exists(exported) || File.ReadAllText(exported)!="Clipboard test") throw new Exception("Windows file download");
+                Console.WriteLine("Pasted file received and saved in WebView2.");
                 await WaitFor("document.querySelector('#connection').textContent==='Online'");
                 var saved = account.Read();
                 if (saved.Count != 5 || !saved.ContainsKey("last") || saved.ContainsValue(code)) throw new Exception("Unexpected remembered fields");

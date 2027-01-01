@@ -1630,6 +1630,9 @@ const Rooms = (() => {
   const urls = new Set();
   const caption = $("#caption");
   let timer, recorder = false, attachment, preparing = false, sending = false;
+  const pendingFiles = [];
+  const pasteButton = $("#paste-clip");
+  const clearPaste = $("#clear-paste");
   const ended = "This chat has ended or expired. Neither link can open it again.";
   const mimeTypes = ["image/jpeg","audio/webm","audio/mp4","audio/ogg","image/webp","image/gif"];
   const stickerMeta = "\u0000sticker/";
@@ -1701,6 +1704,7 @@ const Rooms = (() => {
     }
     main.hidden = true;
     thread.hidden = false;
+    controls();
     $("#thread-title").textContent = active.peerName;
     $("#thread-title").title = active.peerName;
     connection.textContent = active.side === "owner" ? "Your sender link" : "Your invitation";
@@ -1830,22 +1834,23 @@ const Rooms = (() => {
     return parts;
   }
 
-  async function sendVideo(room,blob,label,duration,replyTo,detail) {
-    sample.firstElementChild.pause();
+  async function sendParts(room,kind,blob,label,duration,replyTo,detail) {
+    sample.firstElementChild.pause?.();
     const size = blob.size;
     const raw = randomBytes(32);
     const key = await videoKey(raw);
     const info = await api("video-start",{size},room);
     const {uid} = info;
     try {
-      const box = await seal(room.key,videoLabel(label,{uid,size}),JSON.stringify({type:blob.type,key:encode(raw)}));
+      const type = kind === "file" ? "application/octet-stream" : blob.type;
+      const box = await seal(room.key,videoLabel(label,{uid,size}),JSON.stringify({type,key:encode(raw)}));
       await transfer(room,{...info,size},async (index,offset,length) => {
         const bytes = await blob.slice(offset,offset+length).arrayBuffer();
         const part = await sealBytes(key,uid + "/" + index,bytes);
         await api("video-put",{uid,index,part},room);
-      },percent => status.textContent = "Sending video · " + percent + "%");
+      },percent => status.textContent = "Sending " + kind + " · " + percent + "%");
       if (room !== active) throw Error("Chat closed.");
-      await api("send",{kind:"video",uid,box,duration,replyTo,detail},room);
+      await api("send",{kind,uid,box,duration,replyTo,detail},room);
     } catch (err) {
       // A disconnected browser may miss this cleanup. The room alarm also removes abandoned uploads.
       if (room === active) api("video-cancel",{uid},room).catch(() => {});
@@ -1853,25 +1858,57 @@ const Rooms = (() => {
     }
   }
 
-  async function loadVideo(room,post,button,bubble) {
-    const {id,author,duration} = post;
+  async function loadParts(room,post,button,bubble,filename) {
+    const {id,author,duration,kind} = post;
     const info = await api("media",{id},room);
     const parts = await transfer(room,info,async (index,offset,length) => {
       const part = await api("video-get",{id,index},room);
-      if (part.length !== length + 28) throw Error("Video download incomplete. Try again.");
+      if (part.length !== length + 28) throw Error("Download incomplete. Try again.");
       return part;
-    },percent => button.textContent = "Loading video · " + percent + "%");
+    },percent => button.textContent = "Loading " + kind + " · " + percent + "%");
     if (room !== active || (duration && document.hidden)) throw Error("Open this video when you’re ready.");
     // A unique key per video lets us finish the download before claiming a timed post.
     // The server releases the sealed key only once and deletes the chunks at claim.
     const {box,replyTo,detail} = duration ? await api("view",{id},room) : info;
     if (duration) bubble.remove();
-    const label = author + "/video" + (duration ? "/" + duration : "");
+    const label = author + "/" + kind + (duration ? "/" + duration : "");
     const meta = JSON.parse(decoder.decode(await read(room.key,videoLabel(label,info),box)));
-    if (!videoTypes.includes(meta.type)) throw Error(unsupportedVideo);
+    if (kind === "video" && !videoTypes.includes(meta.type)) throw Error(unsupportedVideo);
     const key = await videoKey(decode(meta.key));
     for (let i = 0; i < parts.length; i++) {
       parts[i] = await readBytes(key,info.uid + "/" + i,parts[i]);
+    }
+    if (kind === "file") {
+      if (room !== active || !bubble.isConnected || document.hidden) return;
+      const name = ChatPaste.downloadName(filename);
+      if (phone && !desktop) {
+        if (androidVersion < 10) throw Error("Update the Android app to save files.");
+        const target = await device("save-file",{name,size:info.size},180000);
+        if (target.cancelled) return;
+        if (!target.ok) throw Error("Couldn’t create this file.");
+        try {
+          for (const part of parts) {
+            for (let i=0; i<part.byteLength; i+=196608) {
+              if (room !== active || !bubble.isConnected) throw Error("Chat closed.");
+              const bytes = new Uint8Array(part,i,Math.min(196608,part.byteLength-i));
+              const result = await device("save-part",{token:target.token,data:encode(bytes)},30000);
+              if (!result.ok) throw Error("Couldn’t save this file.");
+            }
+          }
+          status.textContent = "File saved.";
+        } finally { device("save-close",{token:target.token}); }
+      } else {
+        if (desktop && phone.version && phone.version.localeCompare("1.0.5","en",{numeric:true}) < 0)
+          throw Error("Update the Windows app to save files.");
+        const link = document.createElement("a");
+        const url = URL.createObjectURL(new Blob(parts,{type:"application/octet-stream"}));
+        urls.add(url);
+        link.href = url;
+        link.download = name;
+        link.click();
+        setTimeout(()=>{ if (urls.delete(url)) URL.revokeObjectURL(url); },30000);
+      }
+      return;
     }
     const description = await mediaDetail(room,post,detail);
     const node = await videoNode(new Blob(parts,{type:meta.type}));
@@ -1956,7 +1993,7 @@ const Rooms = (() => {
       opening = true;
       open.disabled = true;
       try {
-        if (post.kind === "video") return await loadVideo(room,post,open,bubble);
+        if (post.kind === "video") return await loadParts(room,post,open,bubble);
         const data = await api("view",{id:post.id},room);
         bubble.remove();
         const decrypted = await read(room.key,post.author + "/" + post.kind + "/" + data.duration,data.box);
@@ -2154,6 +2191,22 @@ const Rooms = (() => {
       body.className = "post-text";
       body.append(expressions.render(text));
       bubble.append(body);
+    } else if (post.kind === "file") {
+      const [name,...lines] = (detail || "").split("\n");
+      const filename = ChatPaste.name(name);
+      const download = document.createElement("button");
+      download.type = "button";
+      download.className = "file-card";
+      const label = "Save " + filename + " · " + videoSize(post.size);
+      download.textContent = label;
+      download.onclick = async () => {
+        download.disabled = true;
+        try { await loadParts(room,post,download,bubble,filename); }
+        catch (err) { if (room === active) status.textContent = err.message; }
+        finally { download.textContent = label; download.disabled = false; }
+      };
+      bubble.append(download);
+      addCaption(bubble,lines.join("\n"));
     } else if (post.kind === "voice") {
       bubble.append(Voice.player(detail,async () => {
         const {box} = await api("media",{id:post.id},room);
@@ -2173,7 +2226,7 @@ const Rooms = (() => {
         load.disabled = true;
         load.textContent = "Loading…";
         try {
-          if (post.kind === "video") return await loadVideo(room,post,load,bubble);
+          if (post.kind === "video") return await loadParts(room,post,load,bubble);
           const {box} = await api("media",{id:post.id},room);
           const bytes = new Uint8Array(await read(room.key,post.author + "/" + post.kind,box));
           if (room !== active || !bubble.isConnected) return;
@@ -2328,7 +2381,11 @@ const Rooms = (() => {
 
   function controls() {
     const busy = preparing || sending;
-    lifetime.disabled = busy;
+    const file = attachment?.kind === "file";
+    lifetime.disabled = busy || file;
+    lifetime.parentElement.hidden = file;
+    clearPaste.hidden = !pendingFiles.length;
+    clearPaste.disabled = busy;
     $("#storage").disabled = busy || !!recorder;
     $("#attach").disabled = busy || !!recorder || !!attachment;
     $("#open-expressions").disabled = busy || !!recorder || !!attachment;
@@ -2341,10 +2398,11 @@ const Rooms = (() => {
     send.classList.toggle("has-attachment",!!attachment);
     send.classList.toggle("capturing",recorder);
     sample.hidden = recorder;
-    caption.hidden = !["image","video"].includes(attachment?.kind) || attachment?.blob?.type==="image/webp";
+    caption.hidden = !["image","video","file"].includes(attachment?.kind) || attachment?.blob?.type==="image/webp";
     caption.readOnly = sending;
     input.disabled = !!recorder || !!attachment || preparing;
     input.readOnly = sending;
+    pasteButton.hidden = androidVersion < 10 || desktop || busy || input.disabled;
     $("#send-now").disabled = busy || !(recorder || attachment || input.value.trim());
     $("#discard").disabled = sending;
     $("#cancel-reply").disabled = sending;
@@ -2378,15 +2436,135 @@ const Rooms = (() => {
   }
 
   $("#attach").onclick = () => photo.click();
-  $("#discard").onclick = discard;
-  photo.onchange = async () => {
+  function nextDraft() {
+    discard();
+    if (pendingFiles.length) prepare(pendingFiles.shift(),true);
+    else if (!matchMedia("(pointer:coarse)").matches) input.focus({preventScroll:true});
+  }
+  $("#discard").onclick = nextDraft;
+  clearPaste.onclick = () => { pendingFiles.length = 0; nextDraft(); };
+  photo.onchange = () => {
     const file = photo.files[0];
     photo.value = "";
-    if (!file) return;
+    if (file) prepare(file,false);
+  };
+
+  function canPaste() {
+    return active && !thread.hidden && !sending && !preparing && !recorder && !attachment &&
+      !document.querySelector("dialog[open]");
+  }
+
+  function pastedFiles(files) {
+    if (!canPaste() || !files.length) return;
+    files = files.map(ChatPaste.typedFile);
+    if (files.some(file=>file.size > maxVideo || !file.size)) {
+      status.textContent = "Choose non-empty files up to 30 MB each.";
+      return;
+    }
+    if (Number(lifetime.value) && files.some(asDocument)) {
+      status.textContent = "Files can be saved. Choose Keep in chat before pasting a document.";
+      return;
+    }
+    if (files.length>1 && files.some(f=>f.type==="image/gif" && f.size>1280000)) {
+      status.textContent = "Paste large GIFs separately to edit them in the sticker maker.";
+      return;
+    }
+    expressions.close();
+    pendingFiles.push(...files.slice(1));
+    prepare(files[0],true);
+  }
+
+  function pasteText(field,text,native = false) {
+    if (!text) return false;
+    text = text.replace(/\r\n?/g,"\n");
+    const space = field.maxLength - field.value.length + field.selectionEnd - field.selectionStart;
+    if (text.length > space) {
+      if (field === input && text.length > input.maxLength) {
+        pastedFiles([new File([text],"Message.txt",{type:"text/plain"})]);
+      } else status.textContent = "Only " + space + " characters fit here. Paste a shorter selection.";
+    } else if (native) return false; // Keep OS undo, caret and selection behavior for plain text.
+    else ChatPaste.insert(field,text);
+    return true;
+  }
+
+  for (const field of [input,caption]) field.addEventListener("paste",event=>{
+    if (!event.clipboardData || field.disabled || field.readOnly || field.hidden || !active || thread.hidden) return;
+    try {
+      const {files,text,plain} = ChatPaste.read(event.clipboardData);
+      if (!files) {
+        if (pasteText(field,text,plain)) event.preventDefault();
+        return;
+      }
+      event.preventDefault();
+      if (field === caption) {
+        status.textContent = "Send or discard this attachment before pasting another.";
+        return;
+      }
+      pastedFiles(files);
+    } catch (err) {
+      event.preventDefault();
+      status.textContent = "Couldn’t read the clipboard. Copy the file and try again.";
+    }
+  });
+
+  // Android keyboards can commit images as content URIs without a DOM paste.
+  // Only an explicit Paste gesture or a keyboard insertion starts a read.
+  async function androidPaste(token) {
+    if (!canPaste() || androidVersion < 10 || desktop || (token && document.activeElement !== input)) return;
+    const room = active, before = input.value;
+    let id;
+    try {
+      const data = await device("paste",{token},15000);
+      id = data.token;
+      if (room !== active || !canPaste() || input.value !== before) return;
+      if (data.text) return pasteText(input,data.text);
+      if (!id) throw Error(data.large ? "Files can be up to 30 MB." : "Copy text or a file, then tap Paste.");
+      const parts = [];
+      let size = 0;
+      while (room === active && canPaste() && before === input.value) {
+        const next = await device("paste-part",{token:id},15000);
+        if (!next.ok) throw Error(next.large ? "Files can be up to 30 MB." : "Can’t read that item. Copy it again.");
+        if (!next.data) break;
+        const bytes = decode(next.data);
+        size += bytes.length;
+        if (size > maxVideo) throw Error("Files can be up to 30 MB.");
+        parts.push(bytes);
+      }
+      if (room === active && canPaste() && before === input.value)
+        pastedFiles([new File(parts,ChatPaste.name(data.name),{type:data.type || ""})]);
+    } catch (err) {
+      if (room === active && canPaste()) status.textContent = err.message;
+    } finally { if (id) device("paste-close",{token:id}); }
+  }
+  pasteButton.onpointerdown = e => e.preventDefault();
+  pasteButton.onclick = e => { if (e.isTrusted) androidPaste(); };
+
+  function isMedia(file) {
+    return videoTypes.includes(file.type) || file.type === "video/x-m4v" ||
+      /^image\/(png|jpeg|webp|gif|avif|heic|heif|bmp)$/i.test(file.type);
+  }
+  function asDocument(file) {
+    return !isMedia(file) || (file.size > 15000000 && file.type.startsWith("image/") && file.type!=="image/gif");
+  }
+
+  async function prepare(file,pasted) {
+    if (!canPaste()) return;
     const room = active;
+    Writing.clear();
     preparing = true;
     controls();
     try {
+      if (pasted && asDocument(file)) {
+        if (Number(lifetime.value)) throw Error("Choose Keep in chat to paste files.");
+        const name = ChatPaste.name(file.name);
+        attachment = {kind:"file",blob:file,name};
+        const card = document.createElement("div");
+        card.className = "file-card";
+        card.textContent = name + " · " + videoSize(file.size);
+        sample.replaceChildren(card);
+        status.textContent = "File ready. The recipient can save a copy.";
+        return;
+      }
       if (file.type.startsWith("video/")) return await previewVideo(room,file);
       if (file.type==="image/gif") {
         if (file.size>1280000) return await studio.begin(file);
@@ -2395,7 +2573,7 @@ const Rooms = (() => {
         return;
       }
       if (file.size > 15000000) throw Error("Choose a photo under 15 MB.");
-      if (!/^image\/(png|jpeg|webp|gif|avif|heic|heif)$/i.test(file.type))
+      if (!isMedia(file))
         throw Error("Choose a photo or a video up to 30 MB.");
       let bitmap;
       try {
@@ -2426,12 +2604,26 @@ const Rooms = (() => {
       if (!blob) throw Error("Couldn’t prepare this photo.");
       if (room === active) preview("image",blob);
     } catch (err) {
-      status.textContent = err.message || "Choose a different photo.";
+      if (room === active) {
+        status.textContent = err.message || "Choose a different photo.";
+        if (pendingFiles.length) status.textContent += " Paste the remaining files separately.";
+        pendingFiles.length = 0;
+      }
     } finally {
-      preparing = false;
-      controls();
+      if (room === active) {
+        preparing = false;
+        if (pasted && attachment) {
+          if (input.value.length <= caption.maxLength) {
+            caption.value = input.value;
+            attachment.usesDraft = true;
+          } else status.textContent += " Your longer message will stay in the chat box.";
+          if (pendingFiles.length) status.textContent += " Review " + pendingFiles.length + " more after this.";
+        }
+        controls();
+        if (pasted && attachment && !matchMedia("(pointer:coarse)").matches) caption.focus({preventScroll:true});
+      }
     }
-  };
+  }
 
   const voice = Voice.setup({
     button:record,status,discard,
@@ -2460,7 +2652,7 @@ const Rooms = (() => {
     active?.updates?.signal(input.value.trim() ? "typing" : "");
   };
   input.onblur = () => { if (!recorder) active?.updates?.signal(""); };
-  input.onkeydown = e => {
+  input.onkeydown = caption.onkeydown = e => {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing && !matchMedia("(pointer:coarse)").matches) {
       e.preventDefault();
       send.requestSubmit();
@@ -2470,7 +2662,7 @@ const Rooms = (() => {
     e.preventDefault();
     const room = active;
     if (recorder) return voice.stop(true);
-    if (sending || preparing || (!attachment && !input.value.trim())) return;
+    if (!room || sending || preparing || (!attachment && !input.value.trim())) return;
     sending = true;
     active?.updates?.signal("");
     status.textContent = "Sending…";
@@ -2481,11 +2673,12 @@ const Rooms = (() => {
     try {
       const label = room.side + "/" + kind + (duration ? "/" + duration : "");
       const meta = kind === "voice" ? JSON.stringify(attachment.detail) :
+        kind === "file" ? attachment.name + "\n" + caption.value.trim() :
         attachment?.blob?.type==="image/webp" ? attachment.detail : !caption.hidden && caption.value.trim();
       const detail = meta ? await seal(room.key,label+"/detail",meta) : undefined;
       if (room !== active) return;
-      if (kind === "video") {
-        await sendVideo(room,attachment.blob,label,duration,replyTo,detail);
+      if (kind === "video" || kind === "file") {
+        await sendParts(room,kind,attachment.blob,label,duration,replyTo,detail);
       } else {
         let data = input.value.trim();
         if (attachment?.sticker) data = attachment.sticker;
@@ -2500,19 +2693,23 @@ const Rooms = (() => {
         await api("send",{kind,box,duration,replyTo,detail},room);
       }
       if (room !== active) return;
-      if (!attachment) input.value = "";
+      if (!attachment || attachment.usesDraft) input.value = "";
       replies.reset();
-      lifetime.value = "0";
+      if (!pendingFiles.length) lifetime.value = "0";
       lifetime.onchange();
       discard();
       refresh(room);
     } catch (err) {
+      if (room !== active) return;
       if (err.status === 410) return closed(ended);
       status.textContent = err.message;
     } finally {
-      sending = false;
-      controls();
-      if (room === active && !attachment && !matchMedia("(pointer:coarse)").matches) input.focus();
+      if (room === active) {
+        sending = false;
+        controls();
+        if (!attachment && pendingFiles.length) prepare(pendingFiles.shift(),true);
+        else if (!attachment && !matchMedia("(pointer:coarse)").matches) input.focus();
+      }
     }
   };
 
@@ -2536,6 +2733,10 @@ const Rooms = (() => {
     storagePanel.close();
     clearTimeout(timer);
     hideView();
+    pendingFiles.length = 0;
+    preparing = sending = false;
+    lifetime.value = "0";
+    lifetime.onchange();
     discard();
     active = null;
     input.value = "";
@@ -2610,5 +2811,5 @@ const Rooms = (() => {
     resumeChat();
   });
   controls();
-  return {restoreMobile,startApp,startOnPhone,back,create,setup,enterInvitation,handleClick,service,plain,hosted,local,connect,goToChat,requireAccount,signedIn:() => !!account};
+  return {restoreMobile,startApp,startOnPhone,back,create,setup,enterInvitation,handleClick,service,plain,hosted,local,connect,goToChat,requireAccount,androidPaste,signedIn:() => !!account};
 })();

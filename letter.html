@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-windows-version="1.0.4">
+<html lang="en" data-windows-version="1.0.5">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -18,7 +18,7 @@
   <link rel="icon" href="heart.svg" type="image/svg+xml">
   <link rel="stylesheet" href="love.css?v=7">
   <script defer src="love.js?v=7"></script>
-  <link rel="stylesheet" href="thread.css?v=28">
+  <link rel="stylesheet" href="thread.css?v=29">
   <link rel="stylesheet" href="studio.css?v=1">
   <script defer src="voice.js?v=2"></script>
   <script defer src="expressions.js?v=5"></script>
@@ -26,12 +26,13 @@
   <script defer src="studio.js?v=1"></script>
   <script defer src="writing.js?v=2"></script>
   <script defer src="guide.js?v=23"></script>
-  <script defer src="storage.js?v=11"></script>
+  <script defer src="storage.js?v=12"></script>
   <script defer src="realtime.js?v=16"></script>
-  <script defer src="replies.js?v=15"></script>
+  <script defer src="replies.js?v=16"></script>
   <script defer src="receipts.js?v=13"></script>
   <script defer src="browser-login.js?v=1"></script>
-  <script defer src="private.js?v=28"></script>
+  <script defer src="paste.js?v=1"></script>
+  <script defer src="private.js?v=29"></script>
   <script defer src="notes.js?v=14"></script>
 </head>
 <body>
@@ -681,6 +682,7 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 14q0 1 2 1h8q2 0 2-1l1-14M10 10v7m4-7v7"/></svg>
         </button>
         <div id="sample"></div>
+        <button type="button" id="clear-paste" hidden>Discard all</button>
         <div id="voice-meter" hidden>
           <span id="voice-clock">0:00</span>
           <canvas width="400" height="72" aria-label="Microphone waveform"></canvas>
@@ -714,7 +716,10 @@
         <button type="button" id="open-expressions" title="Emoji and stickers" aria-label="Emoji and stickers" aria-controls="expressions" aria-expanded="false">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M8 14q4 6 8 0M8.5 9v1m7-1v1"/></svg><span>Emoji</span>
         </button>
-        <textarea id="say" aria-label="Message" placeholder="Message" maxlength="2000" rows="1" dir="auto"></textarea>
+        <textarea id="say" aria-label="Message" placeholder="Message" title="Type or paste text, photos and files" maxlength="2000" rows="1" dir="auto"></textarea>
+        <button type="button" id="paste-clip" aria-label="Paste from clipboard" title="Paste from clipboard" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="2" width="8" height="5" rx="2"/><path d="M7 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h4m8-17h1a2 2 0 0 1 2 2v2"/><rect x="11" y="11" width="10" height="11" rx="2"/></svg>
+        </button>
         <button type="submit" id="send-now" aria-label="Send">
           <svg viewBox="0 0 24 24"><path d="m3 3 19 9-19 9 3-9-3-9ZM6 12h15"/></svg>
         </button>
@@ -795,7 +800,7 @@
 <dialog id="confirm-end" aria-labelledby="end-title">
   <div class="sheet">
     <h2 id="end-title">End this chat?</h2>
-    <p>This removes the conversation, photos, videos and voice notes from the app for both of you. Neither link will reopen it. Use Lock to come back later.</p>
+    <p>This removes the conversation and all its attachments from the app for both of you. Neither link will reopen it. Use Lock to come back later.</p>
     <div class="buttons">
       <button class="secondary" id="cancel-end">Cancel</button>
       <button class="primary" id="delete-room">End for both</button>

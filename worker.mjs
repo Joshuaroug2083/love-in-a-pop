@@ -11,6 +11,9 @@ const maxPosts = 1500;
 // Each retired message advances revision once. Never reuse its ID.
 const full = room => room.lastId - room.revision >= maxPosts;
 const maxVideo = 30_000_000;
+// Files use the existing authenticated, bounded chunk store. Keep the old
+// route and table names so videos in existing rooms still work.
+const chunked = kind => kind === "video" || kind === "file";
 const partSize = 2_000_000;
 const overhead = 28; // AES-GCM IV and authentication tag per chunk
 const storedBytes = size => size + Math.ceil(size / partSize) * overhead;
@@ -317,7 +320,7 @@ export class LetterRoom extends DurableObject {
              length(CAST(p.box AS BLOB)) + ${extras ? "COALESCE(length(d.box),0)" : "0"} AS bytes,${videos ? "v.size" : "NULL"} AS size
       FROM posts p ${videos ? "LEFT JOIN videos v ON v.post=p.id" : ""}
       ${extras ? "LEFT JOIN media_details d ON d.post=p.id" : ""}
-      WHERE p.kind IN ('image','video','voice')
+      WHERE p.kind IN ('image','video','voice','file')
     `).toArray();
     for (const file of rows) {
       if (file.size) file.bytes += storedBytes(file.size);
@@ -338,7 +341,7 @@ export class LetterRoom extends DurableObject {
     if (removed.length) {
       const keys = JSON.stringify(removed);
       this.ctx.storage.transactionSync(() => {
-        if (matches.some(file => file.kind === "video")) {
+        if (matches.some(file => chunked(file.kind))) {
           this.db.exec("DELETE FROM parts WHERE uid IN (SELECT uid FROM videos WHERE post IN (SELECT value FROM json_each(?)))",keys);
           this.db.exec("DELETE FROM videos WHERE post IN (SELECT value FROM json_each(?))",keys);
         }
@@ -643,7 +646,7 @@ export class LetterRoom extends DurableObject {
         after
       ).toArray();
       for (const post of posts) {
-        if (post.kind === "video") post.size = this.db.exec("SELECT size FROM videos WHERE post=?",post.id).one().size;
+        if (chunked(post.kind)) post.size = this.db.exec("SELECT size FROM videos WHERE post=?",post.id).one().size;
       }
       // A timed attachment never exposes its caption or waveform until claimed.
       if (posts.length && this.exists("media_details")) {
@@ -720,7 +723,7 @@ export class LetterRoom extends DurableObject {
       if (!Number.isSafeInteger(body.id)) return fail(400);
       const post = this.db.exec("SELECT kind,author,duration,CASE WHEN duration=0 THEN box END AS box FROM posts WHERE id=?",body.id).toArray()[0];
       if (!post || (post.duration && post.author === side)) return fail(404);
-      if (post.kind === "video") {
+      if (chunked(post.kind)) {
         const video = this.db.exec("SELECT uid,size FROM videos WHERE post=?",body.id).one();
         return reply({...video,partSize,box:post.box});
       }
@@ -731,8 +734,9 @@ export class LetterRoom extends DurableObject {
     if (detail != null && (kind === "text" || typeof detail !== "string" ||
         detail.length < 39 || detail.length > 2400 || /[^a-zA-Z0-9_-]/.test(detail))) return fail(400);
     if (![0,5,10,30,60].includes(duration)) return fail(400);
-    if (!["text","image","voice","video"].includes(kind) || typeof box !== "string" ||
-        box.length < 40 || box.length > (kind === "video" ? 512 : kind === "text" ? 14000 : 1740000) ||
+    if (kind === "file" && duration) return fail(400);
+    if (!["text","image","voice","video","file"].includes(kind) || typeof box !== "string" ||
+        box.length < 40 || box.length > (chunked(kind) ? 512 : kind === "text" ? 14000 : 1740000) ||
         /[^a-zA-Z0-9_-]/.test(box)) return fail(400);
     if (full(room)) return fail(507);
     const bytes = box.length + (detail?.length || 0);
@@ -742,7 +746,7 @@ export class LetterRoom extends DurableObject {
     if (parent != null && (!Number.isSafeInteger(parent) ||
         !this.db.exec("SELECT 1 FROM posts WHERE id=? AND kind!='gone' AND duration=0",parent).toArray().length)) return fail(422);
     const id = room.lastId + 1;
-    if (kind === "video") {
+    if (chunked(kind)) {
       const video = this.pendingVideo(body.uid,side,now);
       if (!video) return fail(404);
       const {count} = this.db.exec("SELECT COUNT(*) AS count FROM parts WHERE uid=?",video.uid).one();

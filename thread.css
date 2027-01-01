@@ -563,6 +563,22 @@ body:not(.phone,.windows) .phone-note{display:none}
   line-height:1.35;font-size:16px;background:#fff1f5;border:1px solid #ffd0df;border-radius:18px;margin:0 0 6px;
 }
 #sample{flex:1;display:grid;justify-items:center}
+#thread .file-card{
+  display:block;max-width:100%;overflow-wrap:anywhere;white-space:normal;padding:12px 14px;
+  background:#fff1f5;color:#92163f;border:1px solid #ffcad9;border-radius:14px;
+  font:500 15px/1.35 Fredoka,system-ui;text-align:start;unicode-bidi:isolate
+}
+#thread .bubble .file-card:hover{background:#ffe3eb}
+#thread #draft #clear-paste{width:auto;flex:none;padding:0 9px;font-size:13px;border-radius:15px}
+#thread #send #paste-clip{width:36px;min-height:44px;border-radius:50%;color:#ab2952}
+#thread #send #paste-clip svg{width:21px;height:21px}
+#thread #send.has-attachment #send-now{margin-left:auto}
+#thread #caption:focus{outline:2px solid #e54377;outline-offset:1px}
+@media(max-width:380px){
+  #thread #send:has(#paste-clip:not([hidden])) #open-expressions,
+  #thread #send:has(#paste-clip:not([hidden])) #attach,
+  #thread #send:has(#paste-clip:not([hidden])) .timer-control{width:34px}
+}
 #sample img,#sample video{max-height:22dvh}
 .bubble .media-caption,#single .media-caption{margin-top:8px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:16px;line-height:1.4}
 #single{flex-direction:column}

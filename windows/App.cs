@@ -12,7 +12,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Love in a Pop")]
 [assembly: AssemblyProduct("Love in a Pop")]
-[assembly: AssemblyVersion("1.0.4.0")]
+[assembly: AssemblyVersion("1.0.5.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace LoveInAPop
@@ -268,17 +268,36 @@ namespace LoveInAPop
                 web.DownloadStarting += (s,e) => {
                     e.Cancel = true;
                     var download = e.DownloadOperation;
-                    if (view != control || !Trusted(web.Source) || download.MimeType != "image/webp" ||
-                        !download.Uri.StartsWith("blob:" + Origin + "/", StringComparison.Ordinal) ||
-                        !String.Equals(Path.GetExtension(e.ResultFilePath),".webp",StringComparison.OrdinalIgnoreCase)) return;
-                    using (var dialog = new SaveFileDialog { FileName = "Love-in-a-Pop.webp", Filter = "WebP sticker|*.webp" })
-                    {
-                        if (dialog.ShowDialog(this) != DialogResult.OK ||
-                            !String.Equals(Path.GetExtension(dialog.FileName),".webp",StringComparison.OrdinalIgnoreCase)) return;
-                        e.ResultFilePath = dialog.FileName;
-                        e.Handled = true;
-                        e.Cancel = false;
-                    }
+                    if (view != control || !Trusted(web.Source) ||
+                        !download.Uri.StartsWith("blob:" + Origin + "/", StringComparison.Ordinal)) return;
+                    bool sticker = download.MimeType == "image/webp";
+                    if (!sticker && download.MimeType != "application/octet-stream") return;
+                    string name = sticker ? "Love-in-a-Pop.webp" : Path.GetFileName(e.ResultFilePath);
+                    if (!System.Text.RegularExpressions.Regex.IsMatch(name,
+                        @"\.(pdf|txt|csv|rtf|docx?|xlsx?|pptx?|od[stp]|epub|zip|7z|rar|gz|tar|mp3|m4a|wav|ogg|opus|flac|aac|mp4|mov|webm|mkv|png|jpe?g|gif|avif|webp|heic|heif|bmp|download)$",
+                        System.Text.RegularExpressions.RegexOptions.IgnoreCase)) name += ".download";
+                    // Let WebView2 finish the event before opening a modal save picker.
+                    var pendingSave = e.GetDeferral();
+                    BeginInvoke(new Action(() => {
+                        using (pendingSave)
+                        {
+                            if (view != control || !Trusted(web.Source)) return;
+#if LOCAL_TEST
+                            if (name != "clipboard.txt") return;
+                            e.ResultFilePath = Path.Combine(directory,name);
+#else
+                            using (var dialog = new SaveFileDialog { FileName = name, Filter = sticker ? "WebP sticker|*.webp" : "Chat attachment|*.*",
+                                OverwritePrompt = true, RestoreDirectory = true })
+                            {
+                                if (dialog.ShowDialog(this) != DialogResult.OK || view != control ||
+                                    !String.Equals(Path.GetExtension(dialog.FileName),Path.GetExtension(name),StringComparison.OrdinalIgnoreCase)) return;
+                                e.ResultFilePath = dialog.FileName;
+                            }
+#endif
+                            e.Handled = true;
+                            e.Cancel = false;
+                        }
+                    }));
                 };
                 web.PermissionRequested += (s,e) => {
                     if (view != control || !Trusted(web.Source) || !Trusted(e.Uri) ||

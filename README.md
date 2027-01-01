@@ -14,7 +14,7 @@ Choose **Copy link**, paste into a private conversation and send. Communicate th
 
 ## Windows
 
-[Download Love in a Pop for Windows](https://joshuaroug2083.github.io/love-in-a-pop/downloads/Love-in-a-Pop.msi?v=1.0.4) · [Open in a browser](https://love-in-a-pop.joshuaredeem.workers.dev/#app)
+[Download Love in a Pop for Windows](https://joshuaroug2083.github.io/love-in-a-pop/downloads/Love-in-a-Pop.msi?v=1.0.5) · [Open in a browser](https://love-in-a-pop.joshuaredeem.workers.dev/#app)
 
 Open the MSI on Windows 10 or 11 x64 with .NET Framework 4.8 and WebView2 Runtime. It installs for the current user and adds desktop and Start menu shortcuts. The MSI is unsigned. Open the pink heart, choose **My chats** and sign in with your Android username and password. Use the same shared code. For a new chat, choose **Paste an invitation** and press Ctrl+V. In a chat, Enter sends and Shift+Enter adds a line.
 
@@ -57,6 +57,12 @@ Open the three dots at the top and choose **Chat settings**. Choose the display 
 Typing taps run locally from the presence indicator. Switch them off in Chat settings or mute both sounds with Sound. Browser alerts need permission and an open, running tab. On Android 1.2.3 or later, **Check Android notifications** refreshes registration and opens the notification controls. A background alert confirms delivery independently of the periodic inbox job. A stale open connection cannot suppress a push indefinitely.
 
 ## Use a chat
+
+Copy text, a link, a screenshot or a file and paste into **Message**. On Android 1.2.7 tap the clipboard beside the message or insert an image from a compatible keyboard. On Windows use Ctrl+V and on Mac use Command+V. The app reads pasted content only on request. A copied link stays a link. Choose **Copy image** to paste the picture itself.
+
+Each file has a preview and needs its own tap on **Send**. Text already in the box becomes a caption if it fits. Discarding restores the original text. Longer drafts stay in the message box. Pasted text over 2,000 characters becomes a text file. Files can be up to 30 MB each. Files outside the photo and video preview formats are downloadable attachments with encrypted names. These require **Keep in chat**. Use the browser, Windows 1.0.5 or Android 1.2.7 to save them. Unrecognized extensions get a .download suffix. Only open files you trust.
+
+Run `python tests/paste.py` on a local worker to exercise paste, preview, cancel, encrypted delivery, downloading, storage removal and the Android bridge.
 
 Sign in through **My chats** to return. The creator can copy the invite again until the second account joins. Each participant needs the shared code to unlock the thread. A lost shared code can only be supplied by the other participant. Choose **Change code** in the three-dot menu to change the phrase for both participants. Agree on it outside the chat first. The app checks the old code and asks for the replacement twice. Both people need the new code to reopen the conversation. Either participant can choose **End chat** and confirm to remove it from both accounts. An account with no chats can be deleted from **My chats**.
 
@@ -104,7 +110,7 @@ Use a message’s three dots to edit your own regular text or delete your own po
 
 Both participants share **512 MiB per chat**. New attachments can use the first 496 MiB, leaving 16 MiB for text. An empty chat fits 17 videos of 30 MB each. Other messages and unfinished uploads take up space too. Opening a view-once attachment frees its space. A chat has a separate limit of 1,500 active posts and expires after 30 days without a new message.
 
-To free space, either person can open the three dots at the top of a chat and select **Storage**. Files appear largest first. Pick photos, videos or voice notes, or tap **Select all**. Tap **Remove selected**, check the total, then tap **Remove**. Cancel to keep everything. Checking the list does not open view-once files.
+To free space, either person can open the three dots at the top of a chat and select **Storage**. Files appear largest first. Pick photos, videos, voice notes or files, or tap **Select all**. Tap **Remove selected**, check the total, then tap **Remove**. Cancel to keep everything. Checking the list does not open view-once files.
 
 Removal is permanent for both people in the app. It frees storage and post slots. Text, the opening letter and files outside the selection stay in the chat. The other person sees the change on the next sync. Copies saved outside the app are unaffected.
 

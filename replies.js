@@ -4,7 +4,7 @@ function createReplies({stream,input,canReply}) {
   const preview = document.querySelector("#reply-preview");
   const text = document.querySelector("#reply-text");
   const once = document.querySelector("#once-quote");
-  const types = {image:"Photo",voice:"Voice note",video:"Video"};
+  const types = {image:"Photo",voice:"Voice note",video:"Video",file:"File"};
   const originals = new Map();
   let selected = null, highlighted;
 
