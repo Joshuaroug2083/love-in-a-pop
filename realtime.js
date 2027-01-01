@@ -3,11 +3,15 @@
 // One account socket invalidates a visible chat list. It carries no chat data
 // and never opens a room, announces presence or sends delivery/read receipts.
 function watchLibrary({ticket,load,render,failed}) {
-  let socket, timeout, timer, busy = false, again = false, stopped = false;
+  let socket, timeout, timer, due = 0, busy = false, again = false, stopped = false;
   const visible = () => !stopped && !document.hidden && navigator.onLine;
 
   function schedule(delay) {
+    // Group rapid changes without letting a continuous stream postpone
+    // the refresh indefinitely.
+    if (timer && due <= Date.now()+delay) return;
     clearTimeout(timer);
+    due = Date.now()+delay;
     timer = visible() ? setTimeout(() => { timer = null; refresh(); },delay) : null;
   }
 
@@ -59,9 +63,10 @@ function watchLibrary({ticket,load,render,failed}) {
       const chats = Array.from(rows.values()).sort((a,b) =>
         (b.lastAt || 0) - (a.lastAt || 0) || b.added - a.added);
       await render(chats);
-      if (socket) delay = 90000;
+      if (socket) delay = 180000;
     } catch (error) {
-      if (error.status === 429) delay = 60000;
+      if (error.retryAt) delay = Math.max(1000,error.retryAt-Date.now());
+      else if (error.status === 429) delay = 60000;
       if (visible()) failed(error);
     } finally {
       busy = false;
@@ -73,7 +78,7 @@ function watchLibrary({ticket,load,render,failed}) {
 
   function resume() {
     if (visible()) schedule(0);
-    else { clearTimeout(timer); disconnect(); }
+    else { clearTimeout(timer); timer = null; disconnect(); }
   }
   window.addEventListener("online",resume);
   window.addEventListener("offline",resume);
@@ -94,11 +99,38 @@ function watchLibrary({ticket,load,render,failed}) {
 function watchChat({room,ticket,changed,ended,relock,presence,incoming}) {
   let activity = "", heartbeat, expiry, peerExpiry;
   let socket, retry, timeout, stopped = false, connecting = false, attempts = 0;
-  function schedule() {
+  let pending, probe, deadline;
+  function beginSync() {
+    clearTimeout(pending);
+    pending = null;
+  }
+  function queueSync() {
+    if (!pending) pending = setTimeout(() => {
+      pending = null;
+      if (!stopped) changed();
+    },100);
+  }
+  // Cloudflare answers these probes without waking a hibernating room or
+  // reading the database. If a socket silently stalls, reconnect and catch up.
+  function stopProbe() {
+    clearTimeout(probe);
+    clearTimeout(deadline);
+  }
+  function armProbe() {
+    stopProbe();
+    const ws = socket;
+    if (stopped || document.hidden || !room.heartbeat || ws?.readyState !== 1) return;
+    probe = setTimeout(() => {
+      if (socket !== ws || ws.readyState !== 1 || document.hidden) return;
+      ws.send("ping");
+      deadline = setTimeout(() => { if (socket === ws) ws.close(); },12000);
+    },45000);
+  }
+  function schedule(retryAt = 0) {
     if (stopped) return;
     clearTimeout(retry);
     const wait = Math.min(30000,1000 * 2 ** Math.min(5,attempts++)) + Math.random() * 500;
-    retry = setTimeout(connect,wait);
+    retry = setTimeout(connect,retryAt ? Math.max(1000,retryAt-Date.now()) : wait);
   }
   async function connect() {
     if (stopped || socket || connecting || document.hidden || !navigator.onLine || !window.WebSocket) return;
@@ -114,12 +146,14 @@ function watchChat({room,ticket,changed,ended,relock,presence,incoming}) {
       ws.onopen = () => {
         clearTimeout(timeout);
         visible();
+        armProbe();
         attempts = 0;
         if (!stopped) changed();
       };
       ws.onmessage = event => {
         if (stopped) return;
         const data = event.data;
+        if (data === "pong") return armProbe();
         if (["online","away","typing","recording"].includes(data)) {
           clearTimeout(peerExpiry);
           if (data === "typing" || data === "recording") {
@@ -128,9 +162,11 @@ function watchChat({room,ticket,changed,ended,relock,presence,incoming}) {
           return presence(data);
         }
         if (data.startsWith("message:")) incoming(Number(data.slice(8)));
-        changed();
+        queueSync();
       };
       ws.onclose = event => {
+        stopProbe();
+        beginSync();
         clearTimeout(timeout);
         socket = null;
         clearTimeout(peerExpiry);
@@ -144,7 +180,7 @@ function watchChat({room,ticket,changed,ended,relock,presence,incoming}) {
     } catch (err) {
       if (stopped) return;
       if (err.status === 410) return ended();
-      schedule();
+      schedule(err.retryAt);
     } finally {
       connecting = false;
     }
@@ -164,19 +200,22 @@ function watchChat({room,ticket,changed,ended,relock,presence,incoming}) {
     if (activity) heartbeat = setInterval(visible,3000);
   }
   const offline = () => socket?.close();
+  const visibility = () => { visible(); armProbe(); };
   window.addEventListener("offline",offline);
-  document.addEventListener("visibilitychange",visible);
+  document.addEventListener("visibilitychange",visibility);
   connect();
   return {
     get live() { return socket?.readyState === 1; },
-    resume:connect,signal,
+    resume:connect,signal,beginSync,
     stop() {
       stopped = true;
+      stopProbe();
+      beginSync();
       clearTimeout(expiry);
       clearTimeout(peerExpiry);
       clearInterval(heartbeat);
       window.removeEventListener("offline",offline);
-      document.removeEventListener("visibilitychange",visible);
+      document.removeEventListener("visibilitychange",visibility);
       clearTimeout(retry);
       clearTimeout(timeout);
       socket?.close();

@@ -27,12 +27,12 @@
   <script defer src="writing.js?v=2"></script>
   <script defer src="guide.js?v=23"></script>
   <script defer src="storage.js?v=12"></script>
-  <script defer src="realtime.js?v=16"></script>
+  <script defer src="realtime.js?v=17"></script>
   <script defer src="replies.js?v=16"></script>
-  <script defer src="receipts.js?v=13"></script>
+  <script defer src="receipts.js?v=14"></script>
   <script defer src="browser-login.js?v=1"></script>
   <script defer src="paste.js?v=1"></script>
-  <script defer src="private.js?v=29"></script>
+  <script defer src="private.js?v=30"></script>
   <script defer src="notes.js?v=14"></script>
 </head>
 <body>
@@ -676,6 +676,7 @@
         <div id="reply-text" class="quote" role="status"></div>
         <button type="button" id="cancel-reply" aria-label="Cancel reply">×</button>
       </div>
+      <p role="status" id="capacity-notice" class="tip"></p>
       <p role="status" id="chat-status" class="tip"></p>
       <div id="draft" hidden>
         <button type="button" id="discard" title="Delete draft" aria-label="Delete draft">

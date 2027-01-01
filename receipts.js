@@ -37,7 +37,8 @@ function createReceipts(stream,ack) {
       await ack(items);
       if (!stopped) for (const [id,state] of items) mark(id,state);
     } catch (error) {
-      if (!stopped) flushTimer = setTimeout(flush,error.status === 429 ? 60000 : 5000);
+      if (!stopped) flushTimer = setTimeout(flush,error.retryAt ? Math.max(1000,error.retryAt-Date.now()) :
+        error.status === 429 ? 60000 : 5000);
     } finally {
       busy = false;
       schedule();

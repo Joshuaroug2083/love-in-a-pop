@@ -342,7 +342,7 @@ const Rooms = (() => {
         status.textContent = "Couldn’t verify your account. Tap Continue to retry, or switch accounts to sign in again.";
         return;
       }
-      status.textContent = "Couldn’t find your last chat. Check your connection and tap My chats.";
+      status.textContent = err.retryAt || err.status >= 500 ? err.message : "Couldn’t find your last chat. Check your connection and tap My chats.";
     }
   }
 
@@ -949,7 +949,10 @@ const Rooms = (() => {
       render,
       failed:error => {
         if (!current()) return;
-        if (loaded) $("#profile-error").textContent = "Couldn’t refresh your chats. Retrying…";
+        if (error.retryAt) {
+          if (loaded) $("#profile-error").textContent = error.message;
+          else shelf.textContent = error.message;
+        } else if (loaded) $("#profile-error").textContent = "Couldn’t refresh your chats. Retrying…";
         else if (available) render(available);
         else shelf.textContent = error.message;
       }
@@ -1052,7 +1055,31 @@ const Rooms = (() => {
     if (location.hash === "#chats" && hosted) showLibrary();
   }
 
+  // Pause only for a confirmed daily limit. Keep the current chat and draft
+  // in memory and never replay a send without a fresh tap.
+  let capacityPause;
+  function servicePaused(resetAt,retrySeconds) {
+    const time = new Date(resetAt).toLocaleTimeString([], {hour:"numeric",minute:"2-digit"});
+    const stagger = retrySeconds > 10 ? Math.random() * 3500 : 0;
+    const retryAt = Date.now() + 1000 * Math.max(1,Math.min(86400,retrySeconds || 60)) + 1200 + stagger;
+    capacityPause = Object.assign(
+      Error("Chats reached today’s free limit. Try again after " + time + ". No need to sign out."),
+      {status:503,retryAt,time});
+    if (active && !thread.hidden) {
+      sound.setTyping(false);
+      connection.dataset.peer = "";
+      connection.textContent = "Paused until " + time;
+      $("#capacity-notice").textContent = capacityPause.message;
+      // A send or receipt can hit the limit before the next scheduled sync.
+      const room = active;
+      clearTimeout(timer);
+      timer = setTimeout(() => refresh(room),Math.max(1000,retryAt-Date.now()));
+    }
+    return capacityPause;
+  }
+
   async function api(action, data = {}, room = null, profile = account) {
+    if (capacityPause?.retryAt > Date.now()) throw capacityPause;
     const binary = action === "video-put";
     const headers = {"Content-Type":binary ? "application/octet-stream" : "application/json"};
     if (binary) {
@@ -1076,9 +1103,15 @@ const Rooms = (() => {
         credentials:"omit",redirect:"error",keepalive:action === "forget" || action === "shelf-name" || action === "ack",signal:AbortSignal.timeout(binary || action === "video-get" ? 120000 : 30000)
       });
     } catch {
-      throw Error("Couldn’t connect. Check your internet and try again.");
+      throw Error(navigator.onLine ? "Can’t reach the chat service right now. Try again shortly." :
+        "You’re offline. Reconnect and try again.");
     }
     if (!response.ok) {
+      if (response.status === 503) {
+        const body = await response.json().catch(()=>null);
+        if (body?.error === "daily_capacity" && Number.isSafeInteger(body.resetAt))
+          throw servicePaused(body.resetAt,Number(response.headers.get("Retry-After")));
+      }
       if (response.status === 401 && profile && profile === account && !room?.tab &&
           (await response.json().catch(()=>null))?.changed && profile === account) {
         // Only a confirmed reset can expire a remembered device. A transient
@@ -1109,7 +1142,9 @@ const Rooms = (() => {
         429:"Too many attempts. Wait a minute, then try again.",
         507:"This chat is full. Tap Storage to remove files, or start a new chat."
       };
-      throw Object.assign(Error(errors[response.status] || "Couldn’t complete this request. Try again."),{status:response.status});
+      const fallback = response.status >= 500 ? "The chat service is temporarily unavailable. Try again shortly." :
+        "Couldn’t complete this request. Try again.";
+      throw Object.assign(Error(errors[response.status] || fallback),{status:response.status});
     }
     return action === "video-get" ? new Uint8Array(await response.arrayBuffer()) : response.json();
   }
@@ -1338,7 +1373,7 @@ const Rooms = (() => {
       if (!current()) return;
       if (selection) {
         if (![401,403,410,412,428].includes(err.status)) {
-          $("#profile-error").textContent = "Couldn’t open this chat. Check your connection and tap the name to retry.";
+          $("#profile-error").textContent = err.status >= 500 ? err.message : "Couldn’t open this chat. Check your connection and tap the name to retry.";
           return;
         }
         forgetUnlock({id:context.id,key:cached.key});
@@ -1689,6 +1724,7 @@ const Rooms = (() => {
   function showPresence(room,state) {
     if (room !== active) return;
     room.peer = state;
+    if (capacityPause?.retryAt > Date.now()) return;
     sound.setTyping(state === "typing" && !recorder);
     connection.dataset.peer = state || "";
     connection.textContent = ({online:"Online",away:"Away",typing:"Typing…",recording:"Recording voice note…"})[state] || "Connected";
@@ -1715,7 +1751,8 @@ const Rooms = (() => {
       room,
       async ticket() {
         const key = hex(randomBytes(32));
-        await api("watch",{ticket:await hash(key)},room);
+        const watch = await api("watch",{ticket:await hash(key)},room);
+        room.heartbeat = watch.heartbeat;
         return key;
       },
       changed:() => refresh(room),
@@ -2316,10 +2353,11 @@ const Rooms = (() => {
     }
     clearTimeout(timer);
     if (document.hidden) return;
+    room.updates.beginSync();
     room.busy = true;
     let delay = 4000;
     try {
-      const {posts,lastId,gone,revision,mediaLeft,receipts=[],labels,edits=[],editCursor} =
+      const {posts,lastId,gone,revision,mediaLeft,receipts=[],receiptCursor=0,labels,edits=[],editCursor} =
         await api("sync",{after:room.after,revision:room.revision,cursor:room.cursor,editCursor:room.editCursor},room);
       if (room === active && labels) await applyNames(room,labels);
       if (room !== active) return;
@@ -2336,6 +2374,11 @@ const Rooms = (() => {
         setEdited(bubble,edit.seq);
       }
       room.editCursor = editCursor;
+      if (capacityPause && capacityPause.retryAt <= Date.now()) {
+        capacityPause = null;
+        $("#capacity-notice").textContent = "";
+        if (status.textContent === pausedDraft) status.textContent = "Chats are back. Tap Send to try again.";
+      }
       storagePanel.sync(mediaLeft,gone);
       room.revision = revision;
       room.mediaLeft = mediaLeft;
@@ -2356,26 +2399,34 @@ const Rooms = (() => {
       }
       for (const {seq,post,state} of receipts) {
         room.receipts.mark(post,state);
-        room.cursor = seq;
+        room.cursor = Math.max(seq,room.cursor || 0);
       }
+      room.cursor = Math.max(receiptCursor,room.cursor || 0);
       if (stick || posts.some(p => p.author === room.side)) jumpToLatest();
       else if (posts.some(p => p.kind !== "gone")) jump.hidden = false;
       room.receipts.checkVisible();
       showPresence(room,room.updates.live ? room.peer : null);
-      // Keep polling as a fallback if WebSockets are unavailable or silently drop.
-      delay = room.after < lastId || edits.length >= 25 ? 30 : room.updates.live ? 30000 : 3000;
+      // Live sockets deliver changes immediately. Only do a periodic safety
+      // check when lightweight heartbeats can detect a broken connection.
+      delay = room.after < lastId || edits.length >= 25 ? 30 :
+        room.updates.live ? (room.heartbeat ? 300000 : 90000) : 5000;
     } catch (err) {
       if (room !== active) return;
       if (err.status === 410) return closed(ended);
       if (err.status === 401 && room.tab) return signOut();
       connection.dataset.peer = "";
-      connection.textContent = "Reconnecting…";
-      delay = err.status === 429 ? 60000 : 8000;
+      connection.textContent = err.retryAt ? "Paused until " + err.time :
+        err.status >= 500 ? "Service unavailable" : "Reconnecting…";
+      delay = err.retryAt ? Math.max(1000,err.retryAt-Date.now()) : err.status === 429 ? 60000 : 8000;
     } finally {
       room.busy = false;
-      if (room.again && delay < 60000) delay = 40;
+      if (room.again && delay < 60000 && !(capacityPause?.retryAt > Date.now())) delay = 40;
       room.again = false;
-      if (room === active) timer = setTimeout(() => refresh(room),delay);
+      if (room === active) {
+        clearTimeout(timer);
+        if (capacityPause?.retryAt > Date.now()) delay = Math.max(1000,capacityPause.retryAt-Date.now());
+        timer = setTimeout(() => refresh(room),delay);
+      }
     }
   }
 
@@ -2658,6 +2709,7 @@ const Rooms = (() => {
       send.requestSubmit();
     }
   };
+  const pausedDraft = "Keep this chat open. Tap Send again when chats resume.";
   send.onsubmit = async e => {
     e.preventDefault();
     const room = active;
@@ -2702,7 +2754,7 @@ const Rooms = (() => {
     } catch (err) {
       if (room !== active) return;
       if (err.status === 410) return closed(ended);
-      status.textContent = err.message;
+      status.textContent = err.retryAt ? pausedDraft : err.message;
     } finally {
       if (room === active) {
         sending = false;
@@ -2734,6 +2786,7 @@ const Rooms = (() => {
     clearTimeout(timer);
     hideView();
     pendingFiles.length = 0;
+    $("#capacity-notice").textContent = "";
     preparing = sending = false;
     lifetime.value = "0";
     lifetime.onchange();
